@@ -59,7 +59,10 @@ The solution uses:
 
 ### Dependencies
 
-- **SixLabors.ImageSharp** - All image decoding, pixel manipulation, and PNG encoding
+- **ktsu.Imaging** - All image decoding (PNG, JPEG, BMP, TGA), cropping, padding, Lanczos-3
+  resizing and PNG encoding. It is the org's shared replacement for SixLabors.ImageSharp, published
+  from ktsu-dev/ImGuiApp. Never add ImageSharp back: 3.1.x fails restore on NU1903 and 3.2.0 needs a
+  licence key in Release builds (#155)
 - **CommandLineParser** - Attribute-driven CLI argument parsing
 - **ktsu.Extensions** - Used for `ToCollection()` on the file enumeration
 - **ktsu.Semantics.Paths** - `AbsoluteDirectoryPath`, `AbsoluteFilePath` and `FileName` for the input
@@ -77,13 +80,13 @@ The program is a single-pass batch processor with no abstraction layers, which i
 
 ```
 Parse args → Validate → enumerate input dir → per file:
-  Load<Rgba32> → BlackWhite() → find max opaque luminance → fold brightness into alpha and
+  ImageDecoder.Load → find max opaque tone → fold tone into alpha and
   paint the colour flat → crop to coverage bounding box → pad to square → resize
-  → pad to final size → SaveAsPng
+  → repaint the colour flat → pad to final size → PngEncoder.Save
 ```
 
 The coverage algorithm is documented step-by-step in inline comments in `IconHelper.cs`. Read
-those before changing the pixel maths. Three details in particular:
+those before changing the pixel maths. Four details in particular:
 
 - **The output is a coverage mask, not a tinted silhouette.** Every pixel's RGB is the target colour
   flat, transparent pixels included, and the normalized brightness is multiplied into the alpha
@@ -92,7 +95,10 @@ those before changing the pixel maths. Three details in particular:
   is excluded from the bounding box rather than cropped around. Painting the colour into transparent
   pixels too is deliberate: a uniform colour field gives `Resize` nothing to blend inward at the
   edges, which is what used to produce the halo that zeroing them was guarding against.
-- **Two `ProcessPixelRows` passes.** The first finds the brightest opaque pixel (`maxValue`). The
+- **The tone is computed exactly.** `Tone` is the black-and-white colour matrix the tool always
+  used (ImageSharp's `BlackWhite`), in integers with half-up rounding. Outputs that need no resize
+  are pixel-identical to the ImageSharp-era gold masters; keep it that way.
+- **Two pixel passes.** The first finds the brightest opaque pixel (`maxValue`). The
   second applies the coverage *and* accumulates the bounding box. They cannot be merged, because the
   normalization depends on `maxValue` being known up front.
 - **The all-black special case.** If `maxValue == 0` every opaque pixel is treated as full intensity.
@@ -112,7 +118,7 @@ emits a fully transparent square sized by the downscale-only rule against the so
 `ProcessDirectory` catches **all** exceptions per file, reports them with the exception type name and
 carries on, returning a `BatchResult` of written and failed counts. The broad catch is deliberate and
 carries a targeted `SuppressMessage` for CA1031 explaining why. Do not narrow it back to specific
-ImageSharp types, that is exactly what used to let a locked or malformed file kill an entire run.
+exception types, that is exactly what used to let a locked or malformed file kill an entire run.
 
 ### Semantic types
 
@@ -208,7 +214,7 @@ app target `net10.0`. It reaches the app's `internal` members via `InternalsVisi
 
 The gold master fixtures are stored in Git LFS (`.gitattributes` maps `*.png`). In a working copy
 where LFS objects have not been fetched they are pointer text, and every gold master test fails with
-ImageSharp's `UnknownImageFormatException`. That is a missing `git lfs pull`, not a pipeline
+`InvalidImageDataException`. That is a missing `git lfs pull`, not a pipeline
 regression.
 
 - `ArgumentsTests` - option defaults and the padding-versus-size validation rule

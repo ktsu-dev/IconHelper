@@ -55,13 +55,13 @@ public class ProcessDirectoryTests
 
 		ImagePixels bitmap = TestImages.Blank(64, 64);
 		TestImages.FillRect(bitmap, 16, 16, 32, 32, new Rgba(255, 255, 255, 255));
-		TestImages.SaveBmp(bitmap, Path.Combine(input, "photo.bmp"));
+		TestImages.SaveBmp(bitmap, Path.Join(input, "photo.bmp"));
 
 		BatchResult result = IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White);
 
 		Assert.AreEqual(1, result.Written);
-		Assert.IsTrue(File.Exists(Path.Combine(output, "photo.png")), "A .bmp input should produce a .png output.");
-		Assert.IsFalse(File.Exists(Path.Combine(output, "photo.bmp")), "The original extension should not be reused.");
+		Assert.IsTrue(File.Exists(Path.Join(output, "photo.png")), "A .bmp input should produce a .png output.");
+		Assert.IsFalse(File.Exists(Path.Join(output, "photo.bmp")), "The original extension should not be reused.");
 	}
 
 	[TestMethod]
@@ -320,7 +320,7 @@ public class ProcessDirectoryTests
 		Directory.CreateDirectory(input);
 
 		// Named so that the blank file is enumerated first.
-		TestImages.SavePng(TestImages.Blank(64, 64), Path.Combine(input, "a-blank.png"));
+		TestImages.SavePng(TestImages.Blank(64, 64), Path.Join(input, "a-blank.png"));
 
 		WritePng(Path.Combine(input, "z-good.png"), 64);
 
@@ -331,7 +331,7 @@ public class ProcessDirectoryTests
 			File.Exists(Path.Combine(output, "z-good.png")),
 			"The valid icon queued behind the blank one should still be written.");
 
-		ImagePixels blankOutput = ImageDecoder.Load(Path.Combine(output, "a-blank.png"));
+		ImagePixels blankOutput = ImageDecoder.Load(Path.Join(output, "a-blank.png"));
 		Assert.AreEqual(32, blankOutput.Width, "The blank output is clamped to the requested size.");
 		Assert.AreEqual(32, blankOutput.Height);
 	}
@@ -380,7 +380,7 @@ public class ProcessDirectoryTests
 
 		// IHDR is always the first chunk: 8 signature bytes, 4 length, 4 type, then width (4) and
 		// height (4), which puts the bit depth at offset 24 and the colour type at 25.
-		byte[] written = File.ReadAllBytes(Path.Combine(output, "icon.png"));
+		byte[] written = File.ReadAllBytes(Path.Join(output, "icon.png"));
 
 		Assert.AreEqual((byte)8, written[24], "The bit depth should be 8.");
 		Assert.AreEqual((byte)6, written[25], "The colour type should be 6, RGB with alpha.");

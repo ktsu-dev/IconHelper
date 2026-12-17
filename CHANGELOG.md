@@ -2,6 +2,7 @@
 
 Changes since v1.5.0:
 
+- Drop the ImageSharp tags from TAGS.md [patch] (Claude)
 - Regenerate gold masters for the ktsu.Imaging resampler (matt-edmondson)
 - Use Path.Join for test file paths the PR touched (Claude)
 - Replace ImageSharp with ktsu.Imaging [minor] (Claude)

@@ -21,12 +21,13 @@ artwork on a square canvas, and writes out a uniformly sized PNG.
 whole shape, anti-aliased edges included, lives in the alpha channel. Nothing in the result is a
 darker shade of the tint, so the icons composite cleanly over a background of any colour.
 
-It is built on [SixLabors.ImageSharp](https://github.com/SixLabors/ImageSharp), so it runs anywhere
-.NET does and needs no native image libraries or platform-specific dependencies.
+It is built on [ktsu.Imaging](https://github.com/ktsu-dev/ImGuiApp/tree/main/Imaging), a
+dependency-free image library, so it runs anywhere .NET does and needs no native image libraries or
+platform-specific dependencies.
 
 ## Features
 
-- **Batch Processing**: Processes every file in an input directory in a single run
+- **Batch Processing**: Processes every file at the top level of an input directory in a single run
 - **Coverage Output**: Flattens each image to a mask painted in one flat colour, with the shape carried entirely by the alpha channel
 - **Automatic Trimming**: Detects the bounding box of the pixels that end up visible and crops to it
 - **Square Centring**: Pads the trimmed artwork to a square canvas so icons align consistently
@@ -141,7 +142,7 @@ Output while running:
 Processing ./raw-icons/save.png...
 Processing ./raw-icons/open.png...
 Processing ./raw-icons/notes.txt...
-Failed to process ./raw-icons/notes.txt: UnknownImageFormatException: Image cannot be loaded...
+Failed to process ./raw-icons/notes.txt: InvalidImageDataException: Unrecognised image format...
 Done. 2 file(s) written, 1 failed.
 ```
 
@@ -154,16 +155,16 @@ icons. Each stage below exists to avoid that.
 
 ### 1. Flatten to a single tonal channel
 
-The image is loaded as RGBA32 and put through ImageSharp's `BlackWhite` filter. That filter is a
-colour matrix whose red, green and blue rows are all `1.5`, with a `-1` offset row and the alpha row
-left at `1`. In normalized 0 to 1 terms every output channel becomes the same value:
+The image is loaded as RGBA8 and each pixel is reduced to one tonal value by a black-and-white
+colour matrix (the one ImageSharp ships as `BlackWhite`, which earlier versions of the tool used):
+red, green and blue rows all `1.5`, with a `-1` offset row. In normalized 0 to 1 terms:
 
 ```
-out = clamp01(1.5 * (R + G + B) - 1)
+tone = clamp01(1.5 * (R + G + B) - 1)
 ```
 
-Because all three outputs are identical the image collapses to one tonal channel, which is why every
-later step reads the red channel alone and treats it as intensity.
+In bytes that is `1.5 * (R + G + B) - 255`, always a whole or half number, so it is computed exactly
+in integers and rounded half up. Every later step works on that one tone.
 
 For a pixel that is already grey with value `v` this reduces to `4.5v - 1`, a steep ramp that clamps
 to black at `v <= 2/9` and to white at `v >= 4/9`. The result is deliberately *near* binary rather
@@ -177,9 +178,8 @@ Alpha passes through untouched.
 
 A first pass records the highest tonal value across pixels whose alpha is not zero.
 
-Transparent pixels are excluded deliberately. The colour matrix has no alpha awareness, so it
-rewrites the colour channels of fully transparent pixels too, and many encoders leave arbitrary
-values in the RGB of a transparent pixel to begin with. Including them would skew the maximum
+Transparent pixels are excluded deliberately. Many encoders leave arbitrary values in the RGB of a
+transparent pixel, and the colour matrix would turn those into a tone like any other. Including them would skew the maximum
 against artwork that is mostly empty canvas, which most icons are.
 
 This has to be a separate pass, because the tint in stage 3 cannot start until the maximum for the
@@ -191,7 +191,7 @@ A second pass normalizes each pixel to full intensity, folds that intensity into
 and paints the colour channels flat:
 
 ```
-intensity = 255 - (maxValue - red)        // opaque pixels
+intensity = 255 - (maxValue - tone)       // opaque pixels
 intensity = 0                             // transparent pixels
 alpha     = sourceAlpha * intensity / 255
 channel   = targetChannel                 // every pixel, unmodulated
@@ -218,6 +218,10 @@ Two details are load bearing:
   solid black silhouette carrying its shape entirely in the alpha channel. Those pixels are forced
   to full intensity, because normalizing them would resolve to intensity 0, which now collapses the
   alpha to 0 and the icon would come out fully transparent.
+- **True black is never lifted.** The offset applies to every lit pixel, but a pixel that flattened
+  to pure black keeps intensity 0. Otherwise dim artwork on an opaque black background, such as any
+  JPEG, would raise the whole background to `255 - maxValue` and come out as a translucent square
+  that is never cropped.
 - **The colour is painted flat everywhere, transparent pixels included.** Whatever RGB the decoder
   left behind, and equally a zeroed one, gives the resize in stage 5 a different colour to blend
   inward at the edges, which is what produces a dark or off-colour halo. A uniform colour field
@@ -246,6 +250,10 @@ the artwork leaves it alone.
 `--padding` insets the content without changing the canvas. The artwork is resized to
 `finalSize - padding * 2` and then padded back out to `finalSize`, so the output is always
 `finalSize` square whatever the padding.
+
+Resizing is Lanczos-3 on premultiplied alpha, so shrinking averages every source pixel rather than
+point-sampling a few. Unpremultiplying a faint edge pixel can round its colour a step away from the
+target, so the colour channels are painted flat once more after the resize.
 
 That holds only while the padding is positive, so a negative `--padding` is rejected rather than
 clamped: it would resize the content *larger* than the canvas, and padding back out never shrinks
@@ -284,7 +292,7 @@ already contains its own output will not reprocess those files.
 | Code | Meaning |
 |------|---------|
 | `0` | Every file was processed successfully. Also returned for `--help` and `--version` |
-| `1` | The arguments were unusable, for example an `--input` directory that does not exist, an `--output` directory that cannot be created or written to, an unrecognised `--color`, or `padding * 2 >= size` |
+| `1` | The arguments were unusable, for example an `--input` directory that does not exist, an `--output` directory that cannot be created or written to, an unrecognised `--color`, or `padding * 2 >= size`. Also returned when `--input` holds nothing to process |
 | `2` | The batch ran to completion but at least one file could not be processed |
 
 Code `2` means the run finished and the remaining icons were still written. Check the summary line
@@ -295,17 +303,23 @@ for how many succeeded.
 - Output is always PNG, and the extension is rewritten to match, so `logo.jpg` becomes `logo.png`. If
   the input directory holds two files with the same base name but different extensions, the first one
   processed is written and the other is reported as failed, so the run exits `2`. Rename one of them.
+- Only the top level of `--input` is read, and subfolders are not searched. If that finds nothing
+  to process, the run prints a warning that names the subfolders it skipped and exits `1`, so an
+  `--input` pointed one level too high (`icons/` above `icons/ui/*.png`) is not mistaken for success.
 - `--output` must not be the `--input` directory, because the outputs would replace the `.png`
   sources. That is rejected with exit code `1`.
-- Input formats are whatever ImageSharp can decode (PNG, JPEG, BMP, GIF, TGA, TIFF, WebP, PBM, QOI).
-  Vector formats such as SVG are not supported.
+- Input formats are PNG, JPEG (baseline and progressive), BMP and TGA, which is what ktsu.Imaging
+  decodes. GIF, TIFF, WebP, PBM, QOI and vector formats such as SVG are not supported, and fail as
+  an unrecognised format. Only the first frame of an animated PNG is used.
+- Colour management is not applied: a PNG's `gAMA` or `iCCP` chunk and a JPEG's EXIF orientation are
+  ignored, and the output carries no colour profile or metadata.
 - The tool only ever shrinks artwork. Passing a `--size` larger than the source icon leaves it at its
   original size.
 - Colour information in the source is discarded, so every icon becomes a single flat colour.
 - Source brightness becomes transparency rather than a darker colour. A region that flattens to
   black is fully transparent in the output and falls outside the crop, instead of appearing as an
-  opaque black patch. Artwork whose brightest pixel is dim therefore produces a mask that is
-  translucent throughout, since the normalization has only that pixel to scale against.
+  opaque black patch. That holds whatever the brightness of the artwork: dim artwork is lifted to
+  full coverage, and the black around it stays transparent.
 - Every failure is reported and skipped, so the run always continues to the end and exits with
   code `2` if anything failed.
 

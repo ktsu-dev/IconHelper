@@ -13,7 +13,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="SixLabors.ImageSharp" />
+    <PackageReference Include="ktsu.Imaging" />
     <PackageReference Include="ktsu.Semantics.Color" />
   </ItemGroup>
 

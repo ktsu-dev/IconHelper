@@ -301,8 +301,10 @@ for how many succeeded.
 ## Notes and Limitations
 
 - Output is always PNG, and the extension is rewritten to match, so `logo.jpg` becomes `logo.png`. If
-  the input directory holds two files with the same base name but different extensions, the first one
-  processed is written and the other is reported as failed, so the run exits `2`. Rename one of them.
+  the input directory holds two files with the same base name but different extensions, the one whose
+  file name sorts first by ordinal comparison is written and the other is reported as failed, so the run
+  exits `2`. `save.bmp` wins over `save.png` on every platform. Rename
+  one of them.
 - Only the top level of `--input` is read, and subfolders are not searched. If that finds nothing
   to process, the run prints a warning that names the subfolders it skipped and exits `1`, so an
   `--input` pointed one level too high (`icons/` above `icons/ui/*.png`) is not mistaken for success.

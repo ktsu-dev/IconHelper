@@ -6,9 +6,7 @@ using System.IO;
 
 using CommandLine;
 
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.PixelFormats;
+using ktsu.Imaging;
 
 using ktsu.Semantics.Color;
 
@@ -25,9 +23,9 @@ public class ProcessDirectoryTests
 
 	private static void WritePng(string path, int size)
 	{
-		using Image<Rgba32> image = TestImages.Blank(size, size);
-		TestImages.FillRect(image, size / 4, size / 4, size / 2, size / 2, new Rgba32(255, 255, 255, 255));
-		image.SaveAsPng(path);
+		ImagePixels image = TestImages.Blank(size, size);
+		TestImages.FillRect(image, size / 4, size / 4, size / 2, size / 2, new Rgba(255, 255, 255, 255));
+		TestImages.SavePng(image, path);
 	}
 
 	[TestMethod]
@@ -55,23 +53,21 @@ public class ProcessDirectoryTests
 		string output = temp.Combine("out");
 		Directory.CreateDirectory(input);
 
-		using (Image<Rgba32> jpeg = TestImages.Blank(64, 64))
-		{
-			TestImages.FillRect(jpeg, 16, 16, 32, 32, new Rgba32(255, 255, 255, 255));
-			jpeg.SaveAsJpeg(Path.Combine(input, "photo.jpg"));
-		}
+		ImagePixels bitmap = TestImages.Blank(64, 64);
+		TestImages.FillRect(bitmap, 16, 16, 32, 32, new Rgba(255, 255, 255, 255));
+		TestImages.SaveBmp(bitmap, Path.Join(input, "photo.bmp"));
 
 		BatchResult result = IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White);
 
 		Assert.AreEqual(1, result.Written);
-		Assert.IsTrue(File.Exists(Path.Combine(output, "photo.png")), "A .jpg input should produce a .png output.");
-		Assert.IsFalse(File.Exists(Path.Combine(output, "photo.jpg")), "The original extension should not be reused.");
+		Assert.IsTrue(File.Exists(Path.Join(output, "photo.png")), "A .bmp input should produce a .png output.");
+		Assert.IsFalse(File.Exists(Path.Join(output, "photo.bmp")), "The original extension should not be reused.");
 	}
 
 	[TestMethod]
 	public void InputsSharingABaseNameDoNotOverwriteEachOther()
 	{
-		// Both map to save.png. Writing both left only the later file on disk while the summary
+		// save.png and save.tga both map to save.png. Writing both left only the later file on disk while the summary
 		// counted two, so the second is reported as failed instead and the first is kept.
 		using TempDirectory temp = new();
 		string input = temp.Combine("in");
@@ -79,11 +75,9 @@ public class ProcessDirectoryTests
 		Directory.CreateDirectory(input);
 		WritePng(Path.Join(input, "save.png"), 64);
 
-		using (Image<Rgba32> bitmap = TestImages.Blank(64, 64))
-		{
-			TestImages.FillRect(bitmap, 16, 16, 32, 32, new Rgba32(255, 255, 255, 255));
-			bitmap.SaveAsBmp(Path.Join(input, "save.bmp"));
-		}
+		ImagePixels bitmap = TestImages.Blank(64, 64);
+		TestImages.FillRect(bitmap, 16, 16, 32, 32, new Rgba(255, 255, 255, 255));
+		TestImages.SaveTga(bitmap, Path.Join(input, "save.tga"));
 
 		BatchResult result = IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White);
 
@@ -190,8 +184,8 @@ public class ProcessDirectoryTests
 	[TestMethod]
 	public void ReportsAndSkipsAFileThatCannotBeOpened()
 	{
-		// A locked file fails with an IOException rather than one of the ImageSharp decode
-		// exceptions. It should cost one icon, not the whole batch.
+		// A locked file fails with an IOException rather than the decoder's
+		// InvalidImageDataException. It should cost one icon, not the whole batch.
 		using TempDirectory temp = new();
 		string input = temp.Combine("in");
 		string output = temp.Combine("out");
@@ -250,6 +244,40 @@ public class ProcessDirectoryTests
 	}
 
 	[TestMethod]
+	public void AnInputWhoseImagesAllSitInSubfoldersExitsNonZeroAndNamesThem()
+	{
+		using TempDirectory temp = new();
+		string input = temp.Combine("icons");
+		Directory.CreateDirectory(Path.Join(input, "ui"));
+		Directory.CreateDirectory(Path.Join(input, "actions"));
+		WritePng(Path.Join(input, "ui", "art64.png"), 64);
+		WritePng(Path.Join(input, "actions", "save.png"), 64);
+
+		string output = temp.Combine("out");
+
+		Assert.AreEqual(
+			IconHelper.ExitInvalidArguments,
+			IconHelper.Execute(ArgumentsFor(input, output)),
+			"A run that found nothing to process must not report success.");
+		Assert.IsEmpty(Directory.GetFiles(output));
+
+		// Console output is not captured here: tests run in parallel and share Console.Out.
+		StringAssert.Contains(IconHelper.DescribeEmptyInput(input), "Skipped subfolders: actions, ui.");
+	}
+
+	[TestMethod]
+	public void DescribeEmptyInputSaysOnlyTheTopLevelIsReadWhenThereAreNoSubfolders()
+	{
+		using TempDirectory temp = new();
+		Directory.CreateDirectory(Path.Join(temp.FullPath, ".git"));
+
+		string message = IconHelper.DescribeEmptyInput(temp.FullPath);
+
+		StringAssert.Contains(message, "Only the top level of the input folder is read.");
+		Assert.DoesNotContain("Skipped subfolders", message);
+	}
+
+	[TestMethod]
 	public void ExitCodeIsSuccessWhenNothingFailed()
 	{
 		Assert.AreEqual(IconHelper.ExitSuccess, IconHelper.ExitCodeFor(new BatchResult(4, 0)));
@@ -258,7 +286,8 @@ public class ProcessDirectoryTests
 	[TestMethod]
 	public void ExitCodeIsSuccessForAnEmptyRun()
 	{
-		// Nothing to do is not a failure.
+		// ExitCodeFor only maps a batch that ran. Execute reports an input with nothing to process
+		// before it gets here, see AnInputWhoseImagesAllSitInSubfoldersExitsNonZeroAndNamesThem.
 		Assert.AreEqual(IconHelper.ExitSuccess, IconHelper.ExitCodeFor(new BatchResult(0, 0)));
 	}
 
@@ -318,7 +347,7 @@ public class ProcessDirectoryTests
 	public void AFullyTransparentFileDoesNotStopTheBatch()
 	{
 		// Regression test. A blank image used to throw ArgumentOutOfRangeException, which is not one
-		// of the three ImageSharp exception types the per-file catch handles, so a single unusable
+		// of the decode exception types the per-file catch used to handle, so a single unusable
 		// file took down the whole run and every icon queued behind it was lost.
 		using TempDirectory temp = new();
 		string input = temp.Combine("in");
@@ -326,10 +355,7 @@ public class ProcessDirectoryTests
 		Directory.CreateDirectory(input);
 
 		// Named so that the blank file is enumerated first.
-		using (Image<Rgba32> blank = TestImages.Blank(64, 64))
-		{
-			blank.SaveAsPng(Path.Combine(input, "a-blank.png"));
-		}
+		TestImages.SavePng(TestImages.Blank(64, 64), Path.Join(input, "a-blank.png"));
 
 		WritePng(Path.Combine(input, "z-good.png"), 64);
 
@@ -340,7 +366,7 @@ public class ProcessDirectoryTests
 			File.Exists(Path.Combine(output, "z-good.png")),
 			"The valid icon queued behind the blank one should still be written.");
 
-		using Image<Rgba32> blankOutput = Image.Load<Rgba32>(Path.Combine(output, "a-blank.png"));
+		ImagePixels blankOutput = ImageDecoder.Load(Path.Join(output, "a-blank.png"));
 		Assert.AreEqual(32, blankOutput.Width, "The blank output is clamped to the requested size.");
 		Assert.AreEqual(32, blankOutput.Height);
 	}
@@ -387,11 +413,12 @@ public class ProcessDirectoryTests
 
 		IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White);
 
-		using Image written = Image.Load(Path.Combine(output, "icon.png"));
-		PngMetadata png = written.Metadata.GetPngMetadata();
+		// IHDR is always the first chunk: 8 signature bytes, 4 length, 4 type, then width (4) and
+		// height (4), which puts the bit depth at offset 24 and the colour type at 25.
+		byte[] written = File.ReadAllBytes(Path.Join(output, "icon.png"));
 
-		Assert.AreEqual(PngBitDepth.Bit8, png.BitDepth);
-		Assert.AreEqual(PngColorType.RgbWithAlpha, png.ColorType);
+		Assert.AreEqual((byte)8, written[24], "The bit depth should be 8.");
+		Assert.AreEqual((byte)6, written[25], "The colour type should be 6, RGB with alpha.");
 	}
 
 	[TestMethod]
@@ -419,5 +446,58 @@ public class ProcessDirectoryTests
 		Assert.AreEqual(0, result.Failed, "Arguments that validate must not fail a file.");
 		Assert.AreEqual(1, result.Written);
 		Assert.AreEqual(IconHelper.ExitSuccess, IconHelper.ExitCodeFor(result));
+	}
+
+	[TestMethod]
+	public void ASaveThatFailsPartWayLeavesTheEarlierOutputUntouched()
+	{
+		using TempDirectory temp = new();
+		string output = temp.Combine("icon.png");
+		byte[] earlier = [1, 2, 3, 4, 5];
+		File.WriteAllBytes(output, earlier);
+
+		Assert.ThrowsExactly<IOException>(() => IconHelper.WriteReplacing(output, stream =>
+		{
+			stream.Write(new byte[4096]);
+			stream.Flush();
+			throw new IOException("No space left on device");
+		}));
+
+		CollectionAssert.AreEqual(earlier, File.ReadAllBytes(output), "A failed save must not truncate the earlier output.");
+		CollectionAssert.AreEqual(new[] { output }, Directory.GetFiles(temp.FullPath), "A failed save must leave no partial or temporary file behind.");
+	}
+
+	[TestMethod]
+	public void ASaveThatFailsPartWayLeavesNothingWhenThereWasNoEarlierOutput()
+	{
+		using TempDirectory temp = new();
+		string output = temp.Combine("icon.png");
+
+		Assert.ThrowsExactly<IOException>(() => IconHelper.WriteReplacing(output, stream =>
+		{
+			stream.Write(new byte[4096]);
+			throw new IOException("No space left on device");
+		}));
+
+		Assert.IsEmpty(Directory.GetFiles(temp.FullPath), "A failed save must leave no partial file under the output name.");
+	}
+
+	[TestMethod]
+	public void ARerunReplacesTheEarlierOutputAndLeavesNoTemporaryFiles()
+	{
+		using TempDirectory temp = new();
+		string input = temp.Combine("in");
+		string output = temp.Combine("out");
+		Directory.CreateDirectory(input);
+		Directory.CreateDirectory(output);
+		WritePng(Path.Join(input, "icon.png"), 64);
+		File.WriteAllBytes(Path.Join(output, "icon.png"), [1, 2, 3]);
+
+		BatchResult result = IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White);
+
+		Assert.AreEqual(1, result.Written);
+		CollectionAssert.AreEqual(new[] { Path.Join(output, "icon.png") }, Directory.GetFiles(output));
+		ImagePixels written = ImageDecoder.Load(Path.Join(output, "icon.png"));
+		Assert.AreEqual(32, written.Width);
 	}
 }

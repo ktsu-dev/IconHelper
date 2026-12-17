@@ -10,12 +10,8 @@ using System.Linq;
 using CommandLine;
 
 using ktsu.Extensions;
+using ktsu.Imaging;
 using ktsu.Semantics.Paths;
-
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
 
 using Color = ktsu.Semantics.Color.Color;
 
@@ -25,11 +21,13 @@ internal static class IconHelper
 	/// The encoder settings every output file is written with. Shared so that the gold master
 	/// tests assert against the same settings the tool actually ships.
 	/// </summary>
-	internal static PngEncoder Encoder { get; } = new()
+	/// <remarks>
+	/// <see cref="PngEncoder"/> always writes eight-bit RGBA, so the only choice left is to zero the
+	/// colour of fully transparent pixels in the file.
+	/// </remarks>
+	internal static PngEncoderOptions EncoderOptions { get; } = new()
 	{
-		BitDepth = PngBitDepth.Bit8,
-		ColorType = PngColorType.RgbWithAlpha,
-		TransparentColorMode = PngTransparentColorMode.Clear,
+		ClearTransparentPixels = true,
 	};
 
 	private static void Main(string[] args)
@@ -96,11 +94,39 @@ internal static class IconHelper
 			return ExitInvalidArguments;
 		}
 
+		if (result.Written == 0 && result.Failed == 0)
+		{
+			// Only the top level of the input folder is read. An --input one level too high, such as
+			// icons/ above icons/ui/*.png, used to print "Done. 0 file(s) written." and exit 0, which
+			// a build script reads as success.
+			_ = args.TryResolveInput(out AbsoluteDirectoryPath? inputDirectory, out _);
+			Console.WriteLine(DescribeEmptyInput(inputDirectory!));
+			return ExitInvalidArguments;
+		}
+
 		Console.WriteLine(result.Failed == 0
 			? $"Done. {result.Written} file(s) written."
 			: $"Done. {result.Written} file(s) written, {result.Failed} failed.");
 
 		return ExitCodeFor(result);
+	}
+
+	/// <summary>
+	/// Explains a run that found nothing to process, naming the subfolders it did not look in, since
+	/// only the top level of the input folder is read.
+	/// </summary>
+	internal static string DescribeEmptyInput(string inputDirectory)
+	{
+		string[] subfolders = [.. Directory.GetDirectories(inputDirectory)
+			.Select(Path.GetFileName)
+			.OfType<string>()
+			.Where(name => !name.StartsWith('.'))
+			.Order(StringComparer.Ordinal)];
+
+		string message = $"Warning: no files to process in {inputDirectory}. Only the top level of the input folder is read.";
+		return subfolders.Length == 0
+			? message
+			: $"{message} Skipped subfolders: {string.Join(", ", subfolders)}.";
 	}
 
 	/// <summary>
@@ -166,9 +192,7 @@ internal static class IconHelper
 			try
 			{
 				Console.WriteLine($"Processing {file}...");
-				using Image<Rgba32> image = Image.Load<Rgba32>(file);
-
-				ProcessImage(image, color, args.Size, args.Padding);
+				ImagePixels image = ProcessImage(ImageDecoder.Load(file), color, args.Size, args.Padding);
 
 				// Always write a .png extension, since the encoder always writes PNG data. FileName
 				// rejects anything carrying a directory separator, and the / operator composes the
@@ -176,15 +200,15 @@ internal static class IconHelper
 				FileName outputFileName = FileName.Create<FileName>(outputName);
 				AbsoluteFilePath outputFilePath = outputDirectory / outputFileName;
 
-				image.SaveAsPng(outputFilePath, Encoder);
+				WriteReplacing(outputFilePath, stream => PngEncoder.Encode(image, stream, EncoderOptions));
 				written.Add(outputName, file);
 				processed++;
 			}
 			catch (Exception e)
 			{
-				// Deliberately broad. Undecodable files throw one of a handful of ImageSharp types,
-				// but locked files, permission problems and malformed images that trip an assertion
-				// deeper in the decoder all surface as something else. Any of those should cost one
+				// Deliberately broad. Undecodable files throw InvalidImageDataException, but locked
+				// files, permission problems and malformed images that trip a check deeper in the
+				// decoder all surface as something else. Any of those should cost one
 				// icon, not the whole run, so the type name is included to keep it diagnosable.
 				Console.WriteLine($"Failed to process {file}: {e.GetType().Name}: {e.Message}");
 				failed++;
@@ -192,6 +216,37 @@ internal static class IconHelper
 		}
 
 		return new BatchResult(processed, failed);
+	}
+
+	/// <summary>
+	/// Writes <paramref name="outputFilePath"/> through a temporary file beside it, then moves that
+	/// file over the destination. A save that fails part-way, for example on a full disk, leaves no
+	/// partial file under the output name and keeps the output an earlier run wrote there.
+	/// </summary>
+	/// <remarks>
+	/// The temporary file is not a .png, and Validate rejects an output folder that is the input
+	/// folder, so a file left behind by a crash is never picked up as an input.
+	/// </remarks>
+	internal static void WriteReplacing(string outputFilePath, Action<Stream> write)
+	{
+		Ensure.NotNull(outputFilePath);
+		Ensure.NotNull(write);
+
+		string temporaryPath = $"{outputFilePath}.{Path.GetRandomFileName()}.tmp";
+		try
+		{
+			using (FileStream stream = new(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+			{
+				write(stream);
+			}
+
+			File.Move(temporaryPath, outputFilePath, overwrite: true);
+		}
+		catch
+		{
+			File.Delete(temporaryPath);
+			throw;
+		}
 	}
 
 	/// <summary>
@@ -210,20 +265,11 @@ internal static class IconHelper
 	/// Reduces an icon to a coverage mask: every pixel carries the flat target colour and the shape
 	/// lives entirely in the alpha channel. The result is trimmed of its transparent margins, centred
 	/// on a square canvas and scaled down to at most <paramref name="size"/> pixels.
-	/// An animated input is reduced to its first frame, since the output is a static icon.
-	/// The image is mutated in place.
+	/// The source pixels are overwritten, and the processed image is returned as a new buffer.
 	/// </summary>
-	internal static void ProcessImage(Image<Rgba32> image, Color color, int size, int padding)
+	internal static ImagePixels ProcessImage(ImagePixels image, Color color, int size, int padding)
 	{
 		Ensure.NotNull(image);
-
-		// An animated GIF, APNG or WebP loads with one frame per step. Mutate applies to every frame,
-		// but ProcessPixelRows below reads and writes the root frame alone, so the other frames would
-		// skip the coverage pass and be saved as an animated PNG of raw greyscale. Drop them first.
-		while (image.Frames.Count > 1)
-		{
-			image.Frames.RemoveFrame(image.Frames.Count - 1);
-		}
 
 		// The semantic Color stores linear channels as doubles. Encode to sRGB bytes once here rather
 		// than per pixel, both for speed and so the pass below stays plain byte arithmetic.
@@ -241,29 +287,9 @@ internal static class IconHelper
 		// than as darkening. That is what lets the output composite correctly over any background
 		// instead of only over the black it was previously matted against.
 		//
-		// Flatten to greyscale. ImageSharp's BlackWhite filter is a colour matrix
-		// (KnownFilterMatrices.BlackWhiteFilter) whose red, green and blue rows are all
-		// 1.5 with a -1 offset row, and whose alpha row is left at 1. Working in the
-		// normalized 0-1 space that means every output channel becomes the same value:
-		//
-		//     out = clamp01(1.5 * (R + G + B) - 1)          alpha passed through unchanged
-		//
-		// Because all three outputs are identical the image collapses to a single tonal
-		// channel, which is why every read below samples the red channel alone as "the"
-		// intensity.
-		//
-		// For an already-grey pixel of value v this reduces to 4.5v - 1, a steep ramp that
-		// clamps to black at v <= 2/9 (~0.222) and to white at v >= 4/9 (~0.444). The output
-		// is therefore near-binary: most pixels land on pure black or pure white, with only a
-		// narrow band of true midtones along anti-aliased edges. Those midtones are exactly
-		// what the normalization below turns into partial coverage, and they are the reason
-		// maxValue is already 255 for most real icons.
-		//
-		// Note the filter has no alpha awareness beyond passing alpha through, so it also
-		// rewrites the colour channels of fully transparent pixels (see the maximum
-		// calculation below), which is why it ignores them.
-		image.Mutate(x => x.BlackWhite());
-
+		// The greyscale step is the black-and-white colour matrix, see Tone, which collapses
+		// every pixel to a single steep, near-binary tonal value. It is computed per pixel where
+		// it is needed rather than written back, since only the alpha survives into the output.
 		byte maxValue = FindBrightestOpaqueValue(image);
 
 		// Handle the all-black glyph case. A maxValue of 0 means every opaque pixel is pure
@@ -278,41 +304,56 @@ internal static class IconHelper
 		if (bounds.IsEmpty)
 		{
 			// No artwork to crop around, so emit an empty square rather than trying to measure one.
-			// The side comes from the source canvas so the downscale-only rule still applies, and
-			// every pixel already has an alpha of 0 by now, so resizing keeps it fully transparent.
+			// The side comes from the source canvas so the downscale-only rule still applies.
 			int blankSize = Math.Min(Math.Max(image.Width, image.Height), size);
-			image.Mutate(x => x.Resize(blankSize, blankSize));
-			return;
+			ImagePixels blank = new(blankSize, blankSize);
+			blank.Fill(colorR, colorG, colorB, 0);
+			return blank;
 		}
 
-		CropSquareAndResize(image, bounds, size, padding);
+		return CropSquareAndResize(image, bounds, size, padding, colorR, colorG, colorB);
 	}
+
+	/// <summary>
+	/// The tonal value of a pixel after the black-and-white colour matrix the tool has always used
+	/// (ImageSharp's <c>BlackWhite</c> filter, whose red, green and blue rows are all 1.5 with a -1
+	/// offset row). In the normalized 0-1 space every output channel becomes
+	/// <c>clamp01(1.5 * (R + G + B) - 1)</c>, so the image collapses to a single tone.
+	/// </summary>
+	/// <remarks>
+	/// <para>
+	/// For an already-grey pixel of value v this reduces to 4.5v - 1, a steep ramp that clamps to
+	/// black at v &lt;= 2/9 (~0.222) and to white at v &gt;= 4/9 (~0.444). The output is therefore
+	/// near-binary: most pixels land on pure black or pure white, with only a narrow band of true
+	/// midtones along anti-aliased edges. Those midtones are exactly what the normalization turns
+	/// into partial coverage, and they are the reason maxValue is already 255 for most real icons.
+	/// </para>
+	/// <para>
+	/// Scaled to bytes the matrix is <c>1.5 * (R + G + B) - 255</c>, which is always a whole or half
+	/// number, so it is computed exactly in integers: <c>(3S - 509) / 2</c> is the half-up rounding
+	/// of <c>(3S - 510) / 2</c>. The alpha is not involved.
+	/// </para>
+	/// </remarks>
+	internal static byte Tone(byte r, byte g, byte b)
+		=> (byte)Math.Clamp(((3 * (r + g + b)) - 509) / 2, 0, 255);
 
 	/// <summary>
 	/// Finds the highest tonal value among the *opaque* pixels. Transparent pixels are excluded
 	/// because their colour channels are meaningless. Many encoders leave arbitrary garbage in the
 	/// RGB of a fully transparent pixel, which would otherwise skew this maximum.
 	/// </summary>
-	private static byte FindBrightestOpaqueValue(Image<Rgba32> image)
+	private static byte FindBrightestOpaqueValue(ImagePixels image)
 	{
 		byte maxValue = 0;
+		ReadOnlySpan<byte> pixels = image.ReadOnlyPixels;
 
-		image.ProcessPixelRows(accessor =>
+		for (int i = 0; i < pixels.Length; i += 4)
 		{
-			for (int y = 0; y < accessor.Height; y++)
+			if (pixels[i + 3] != 0)
 			{
-				Span<Rgba32> pixelRow = accessor.GetRowSpan(y);
-
-				for (int x = 0; x < pixelRow.Length; x++)
-				{
-					ref Rgba32 pixel = ref pixelRow[x];
-					if (pixel.A != 0)
-					{
-						maxValue = Math.Max(maxValue, pixel.R);
-					}
-				}
+				maxValue = Math.Max(maxValue, Tone(pixels[i], pixels[i + 1], pixels[i + 2]));
 			}
-		});
+		}
 
 		return maxValue;
 	}
@@ -320,12 +361,12 @@ internal static class IconHelper
 	/// <summary>
 	/// The normalized brightness of a single pixel, which is what the coverage is scaled by.
 	/// </summary>
-	private static byte NormalizedIntensity(Rgba32 pixel, byte maxValue, bool isBlack)
+	private static byte NormalizedIntensity(byte tone, byte alpha, byte maxValue, bool isBlack)
 	{
-		if (pixel.A == 0)
+		if (alpha == 0)
 		{
 			// Transparent pixels are pinned to 0 rather than normalized. maxValue was sampled from
-			// opaque pixels only, so a transparent pixel whose R exceeds it would underflow the
+			// opaque pixels only, so a transparent pixel whose tone exceeds it would underflow the
 			// subtraction below and wrap around to a bright value.
 			return 0;
 		}
@@ -341,7 +382,18 @@ internal static class IconHelper
 		// brightest opaque pixel to exactly 255 while preserving the absolute differences between
 		// tones, so anti-aliased edges keep their gradient instead of being stretched apart. A
 		// source whose brightest pixel is already 255 passes through unchanged.
-		return (byte)(255 - (maxValue - pixel.R));
+		//
+		// True black is pinned to 0 before the offset is applied. A region that flattens to black is
+		// unlit and must stay fully transparent, so it falls outside the crop. Without the pin, dim
+		// artwork on an opaque black background (any JPEG, for instance) would lift that background to
+		// 255 - maxValue and come out as a translucent square that is never trimmed. Near-black
+		// anti-aliasing still carries the offset, so edge gradients are preserved.
+		if (tone == 0)
+		{
+			return 0;
+		}
+
+		return (byte)(255 - (maxValue - tone));
 	}
 
 	/// <summary>
@@ -351,7 +403,7 @@ internal static class IconHelper
 	/// transparent margins.
 	/// </summary>
 	private static PixelBounds FlattenToCoverageAndMeasureBounds(
-		Image<Rgba32> image,
+		ImagePixels image,
 		byte maxValue,
 		bool isBlack,
 		byte colorR,
@@ -365,48 +417,42 @@ internal static class IconHelper
 		int right = 0;
 		int bottom = 0;
 
-		image.ProcessPixelRows(accessor =>
+		for (int y = 0; y < image.Height; y++)
 		{
-			for (int y = 0; y < accessor.Height; y++)
+			Span<byte> row = image.GetRow(y);
+
+			for (int x = 0; x < image.Width; x++)
 			{
-				Span<Rgba32> pixelRow = accessor.GetRowSpan(y);
+				Span<byte> pixel = row.Slice(x * 4, 4);
 
-				for (int x = 0; x < pixelRow.Length; x++)
+				byte intensity = NormalizedIntensity(Tone(pixel[0], pixel[1], pixel[2]), pixel[3], maxValue, isBlack);
+
+				// Merge the brightness into the alpha. Coverage is the product of the two, so a
+				// half-lit pixel at full alpha and a fully lit pixel at half alpha both describe
+				// half coverage. Integer arithmetic throughout, so a fully lit, fully opaque pixel
+				// lands back on exactly 255 rather than a float rounding of it.
+				byte coverage = (byte)(pixel[3] * intensity / 255);
+
+				// Measure the bounds against the *merged* alpha, not the source alpha. An opaque
+				// but unlit pixel now contributes nothing visible, so including it would pad the
+				// crop out around artwork that is not there.
+				if (coverage != 0)
 				{
-					ref Rgba32 pixel = ref pixelRow[x];
-
-					byte intensity = NormalizedIntensity(pixel, maxValue, isBlack);
-
-					// Merge the brightness into the alpha. Coverage is the product of the two,
-					// so a half-lit pixel at full alpha and a fully lit pixel at half alpha both
-					// describe half coverage. Integer arithmetic throughout, so a fully lit,
-					// fully opaque pixel lands back on exactly 255 rather than a float rounding
-					// of it.
-					byte coverage = (byte)(pixel.A * intensity / 255);
-
-					// Measure the bounds against the *merged* alpha, not the source alpha. An
-					// opaque but unlit pixel now contributes nothing visible, so including it
-					// would pad the crop out around artwork that is not there.
-					if (coverage != 0)
-					{
-						left = Math.Min(left, x);
-						top = Math.Min(top, y);
-						right = Math.Max(right, x);
-						bottom = Math.Max(bottom, y);
-					}
-
-					// Paint the target colour flat, transparent pixels included. Whatever RGB the
-					// decoder left in a transparent pixel, and equally a zeroed one, gives the
-					// Resize below a different colour to blend inward at the edges, which is what
-					// produces a dark or off-colour halo. A uniform colour field cannot: every
-					// weighted average of one colour is that colour.
-					pixel.R = colorR;
-					pixel.G = colorG;
-					pixel.B = colorB;
-					pixel.A = coverage;
+					left = Math.Min(left, x);
+					top = Math.Min(top, y);
+					right = Math.Max(right, x);
+					bottom = Math.Max(bottom, y);
 				}
+
+				// Paint the target colour flat, transparent pixels included. A uniform colour field
+				// gives the Resize below no other colour to blend inward at the edges, which is
+				// what used to produce a dark or off-colour halo.
+				pixel[0] = colorR;
+				pixel[1] = colorG;
+				pixel[2] = colorB;
+				pixel[3] = coverage;
 			}
-		});
+		}
 
 		return new PixelBounds(left, top, right, bottom);
 	}
@@ -417,26 +463,39 @@ internal static class IconHelper
 	/// without changing the final canvas size. The padding is clamped to what the canvas can carry,
 	/// see <see cref="EffectivePadding"/>.
 	/// </summary>
-	private static void CropSquareAndResize(Image<Rgba32> image, PixelBounds bounds, int size, int padding)
+	private static ImagePixels CropSquareAndResize(
+		ImagePixels image,
+		PixelBounds bounds,
+		int size,
+		int padding,
+		byte colorR,
+		byte colorG,
+		byte colorB)
 	{
 		int newSize = Math.Max(bounds.Width, bounds.Height);
 
 		// We intentionally only shrink the image and not grow it
 		int finalSize = Math.Min(newSize, size);
 		int finalContentSize = finalSize - (EffectivePadding(finalSize, padding) * 2);
-		Rgba32 paddingColor = Rgba32.ParseHex("00000000");
 
-		image.Mutate(x => x
-			.Crop(new()
-			{
-				Width = bounds.Width,
-				Height = bounds.Height,
-				X = bounds.Left,
-				Y = bounds.Top,
-			})
-			.Pad(newSize, newSize, paddingColor)
-			.Resize(finalContentSize, finalContentSize)
-			.Pad(finalSize, finalSize, paddingColor));
+		// Padding is the target colour at zero alpha, so the canvas stays one uniform colour field.
+		ImagePixels content = image
+			.Crop(bounds.Left, bounds.Top, bounds.Width, bounds.Height)
+			.Pad(newSize, newSize, colorR, colorG, colorB, 0)
+			.Resize(finalContentSize, finalContentSize);
+
+		// Resampling runs on premultiplied alpha, and unpremultiplying a faint edge pixel can round
+		// its colour a step away from the target. The shape is entirely in the alpha, so the colour
+		// is painted flat again rather than left to that rounding.
+		Span<byte> pixels = content.Pixels;
+		for (int i = 0; i < pixels.Length; i += 4)
+		{
+			pixels[i] = colorR;
+			pixels[i + 1] = colorG;
+			pixels[i + 2] = colorB;
+		}
+
+		return content.Pad(finalSize, finalSize, colorR, colorG, colorB, 0);
 	}
 
 	/// <summary>

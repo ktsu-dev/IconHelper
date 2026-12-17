@@ -8,8 +8,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using ktsu.Imaging;
 
 /// <summary>
 /// Characterization tests: each case runs a committed input fixture through the real
@@ -88,8 +87,8 @@ public class GoldMasterTests
 		Assert.AreEqual(1, result.Written, "The fixture should have produced exactly one output file.");
 
 		string actualFile = Path.Combine(caseOutput, $"{input}.png");
-		using Image<Rgba32> expected = Image.Load<Rgba32>(expectedFile);
-		using Image<Rgba32> actual = Image.Load<Rgba32>(actualFile);
+		ImagePixels expected = ImageDecoder.Load(expectedFile);
+		ImagePixels actual = ImageDecoder.Load(actualFile);
 
 		string context = $"{input} @ {colour} size={size} padding={padding}";
 		try

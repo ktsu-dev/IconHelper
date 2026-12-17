@@ -6,10 +6,10 @@
   <ItemGroup>
     <PackageReference Include="CommandLineParser" />
     <PackageReference Include="ktsu.Extensions" />
+    <PackageReference Include="ktsu.Imaging" />
     <PackageReference Include="ktsu.Semantics.Color" />
     <PackageReference Include="ktsu.Semantics.Paths" />
     <PackageReference Include="ktsu.Semantics.Strings" />
     <PackageReference Include="Polyfill" PrivateAssets="all" />
-    <PackageReference Include="SixLabors.ImageSharp" />
   </ItemGroup>
 </Project>

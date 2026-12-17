@@ -5,8 +5,7 @@ namespace ktsu.IconHelper.Test;
 using System;
 using System.IO;
 
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using ktsu.Imaging;
 
 /// <summary>
 /// Diagnostics go to stderr and progress to stdout, so a script that discards the progress lines
@@ -80,12 +79,10 @@ public sealed class ConsoleStreamTests
 		string input = temp.Combine("in");
 		Directory.CreateDirectory(input);
 		File.WriteAllText(Path.Join(input, "broken.png"), "x");
-		using (Image<Rgba32> image = TestImages.Blank(64, 64))
-		{
-			TestImages.FillRect(image, 16, 16, 32, 32, new Rgba32(255, 255, 255, 255));
-			image.SaveAsPng(Path.Join(input, "save.png"));
-			image.SaveAsBmp(Path.Join(input, "save.bmp"));
-		}
+		ImagePixels image = TestImages.Blank(64, 64);
+		TestImages.FillRect(image, 16, 16, 32, 32, new Rgba(255, 255, 255, 255));
+		TestImages.SavePng(image, Path.Join(input, "save.png"));
+		TestImages.SaveBmp(image, Path.Join(input, "save.bmp"));
 
 		(int exitCode, string output, string error) = Capture(ArgumentsFor(input, temp.Combine("out")));
 

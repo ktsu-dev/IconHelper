@@ -105,9 +105,9 @@ public class ProcessDirectoryTests
 			// The .png is a filled square, which trims to a canvas filled edge to edge. The .bmp is a
 			// wide bar, which squares to a canvas with transparent rows above and below it.
 			WritePng(Path.Join(input, $"{name}.png"), 64);
-			using Image<Rgba32> bitmap = TestImages.Blank(64, 64);
-			TestImages.FillRect(bitmap, 0, 28, 64, 8, new Rgba32(255, 255, 255, 255));
-			bitmap.SaveAsBmp(Path.Join(input, $"{name}.bmp"));
+			ImagePixels bitmap = TestImages.Blank(64, 64);
+			TestImages.FillRect(bitmap, 0, 28, 64, 8, new Rgba(255, 255, 255, 255));
+			TestImages.SaveBmp(bitmap, Path.Join(input, $"{name}.bmp"));
 		}
 
 		BatchResult result = IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White);
@@ -116,8 +116,8 @@ public class ProcessDirectoryTests
 		Assert.AreEqual(names.Length, result.Failed);
 		foreach (string name in names)
 		{
-			using Image<Rgba32> written = Image.Load<Rgba32>(Path.Join(output, $"{name}.png"));
-			Assert.AreEqual(0, written[written.Width / 2, 0].A, $"{name}.png should come from {name}.bmp, which sorts before {name}.png.");
+			ImagePixels written = ImageDecoder.Load(Path.Join(output, $"{name}.png"));
+			Assert.AreEqual(0, written.At(written.Width / 2, 0).A, $"{name}.png should come from {name}.bmp, which sorts before {name}.png.");
 		}
 	}
 

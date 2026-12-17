@@ -315,6 +315,36 @@ public class ArgumentsTests
 		Assert.IsTrue(args.Validate(out Collection<string> errors), string.Join(", ", errors));
 	}
 
+	[TestMethod]
+	public void ValidateFallsBackToTheTextComparisonForALinkLoop()
+	{
+		// loop-a -> loop-b -> loop-a can't be resolved. The paths differ as text, so validation
+		// passes rather than throwing. The loop is an ancestor of --output because a loop link
+		// itself reads as an existing file and is rejected before the paths are compared.
+		using TempDirectory temp = new();
+		Arguments args = ValidArguments(temp);
+		string loopA = temp.Combine("loop-a");
+		CreateDirectoryLinkOrSkip(loopA, temp.Combine("loop-b"));
+		CreateDirectoryLinkOrSkip(temp.Combine("loop-b"), loopA);
+		args.OutputPath = Path.Join(loopA, "out");
+
+		Assert.IsTrue(args.Validate(out Collection<string> errors), string.Join(", ", errors));
+	}
+
+	[TestMethod]
+	public void ValidateStopsFollowingALinkWhoseTargetRunsBackThroughIt()
+	{
+		// nest -> nest/inner: every resolution of nest leads back through nest, one level deeper.
+		// Resolution must give up instead of recursing forever.
+		using TempDirectory temp = new();
+		Arguments args = ValidArguments(temp);
+		string nest = temp.Combine("nest");
+		CreateDirectoryLinkOrSkip(nest, Path.Join(nest, "inner"));
+		args.OutputPath = Path.Join(nest, "out");
+
+		Assert.IsTrue(args.Validate(out Collection<string> errors), string.Join(", ", errors));
+	}
+
 	private static void CreateDirectoryLinkOrSkip(string link, string target)
 	{
 		try

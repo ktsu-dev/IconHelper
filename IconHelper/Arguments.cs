@@ -144,11 +144,7 @@ internal sealed class Arguments
 
 			return Path.TrimEndingDirectorySeparator(resolved);
 		}
-		catch (IOException)
-		{
-			return full;
-		}
-		catch (UnauthorizedAccessException)
+		catch (Exception e) when (e is IOException or UnauthorizedAccessException)
 		{
 			return full;
 		}

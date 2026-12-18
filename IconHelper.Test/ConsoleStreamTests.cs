@@ -44,6 +44,64 @@ public sealed class ConsoleStreamTests
 		}
 	}
 
+	private static (int ExitCode, string Out, string Error) CaptureMain(params string[] args)
+	{
+		TextWriter originalOut = Console.Out;
+		TextWriter originalError = Console.Error;
+		using StringWriter output = new();
+		using StringWriter error = new();
+		try
+		{
+			Console.SetOut(output);
+			Console.SetError(error);
+			int exitCode = IconHelper.Run(args);
+			return (exitCode, output.ToString(), error.ToString());
+		}
+		finally
+		{
+			Console.SetOut(originalOut);
+			Console.SetError(originalError);
+		}
+	}
+
+	[TestMethod]
+	public void HelpIsWrittenToStandardOutput()
+	{
+		(int exitCode, string output, string error) = CaptureMain("--help");
+
+		// `iconhelper --help | less` must have something to page through.
+		Assert.AreEqual(IconHelper.ExitSuccess, exitCode);
+		Assert.Contains("--output", output);
+		Assert.Contains("--padding", output);
+		Assert.AreEqual(string.Empty, error);
+	}
+
+	[TestMethod]
+	public void VersionIsWrittenToStandardOutput()
+	{
+		(int exitCode, string output, string error) = CaptureMain("--version");
+
+		// `$(iconhelper --version)` is how a CI step logs the installed tool version.
+		Assert.AreEqual(IconHelper.ExitSuccess, exitCode);
+		Assert.IsFalse(string.IsNullOrWhiteSpace(output), "--version printed nothing to stdout.");
+		Assert.DoesNotContain("--output", output, "--version printed the help text.");
+		Assert.AreEqual(string.Empty, error);
+	}
+
+	[TestMethod]
+	public void AParseErrorAndItsHelpAreWrittenToStandardError()
+	{
+		using TempDirectory temp = new();
+
+		// --output is required, so this is a usage error, not a request for help.
+		(int exitCode, string output, string error) = CaptureMain("--input", temp.FullPath);
+
+		Assert.AreEqual(IconHelper.ExitInvalidArguments, exitCode);
+		Assert.Contains("output", error);
+		Assert.Contains("--padding", error);
+		Assert.AreEqual(string.Empty, output);
+	}
+
 	[TestMethod]
 	public void InvalidInputIsReportedOnStandardError()
 	{

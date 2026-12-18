@@ -110,8 +110,6 @@ canvas is always `finalSize` square regardless of padding. The padding is first 
 `finalSize` by `EffectivePadding`, because `Validate` can only check it against `args.Size` and the
 two differ whenever the artwork downscales. See the fixed bugs below.
 
-Files containing `.new.png` in their name are skipped, so re-running over an output directory is safe.
-
 An image with no opaque pixels has no bounding box to measure, so `ProcessImage` short-circuits and
 emits a fully transparent square sized by the downscale-only rule against the source canvas.
 
@@ -244,8 +242,8 @@ regression.
   alpha multiplying through, unlit regions dropping out of the crop, colour flattening, padding and
   the blank image case
 - `ProcessDirectoryTests` - the I/O layer: output directory creation, `.png` extension rewriting,
-  `.new.png` skipping, per-file error recovery for both decode failures and locked files, the
-  written and failed counts, and the PNG encoder settings
+  per-file error recovery for both decode failures and locked files, the written and failed counts,
+  and the PNG encoder settings
 - `GoldMasterTests` - characterization tests
 
 ### Gold master

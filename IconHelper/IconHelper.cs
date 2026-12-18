@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 
 using CommandLine;
+using CommandLine.Text;
 
 using ktsu.Extensions;
 using ktsu.Imaging;
@@ -30,10 +31,34 @@ internal static class IconHelper
 		ClearTransparentPixels = true,
 	};
 
-	private static void Main(string[] args)
-		=> Parser.Default.ParseArguments<Arguments>(args)
-			.WithParsed(Run)
-			.WithNotParsed(errors => Environment.Exit(ExitCodeForParseErrors(errors.Select(e => e.Tag))));
+	private static void Main(string[] args) => Environment.Exit(Run(args));
+
+	/// <summary>
+	/// Parses the command line and runs it, returning the exit code. Help and version text that was
+	/// asked for goes to stdout, so <c>$(iconhelper --version)</c> and <c>iconhelper --help | less</c>
+	/// work. Help printed because the arguments did not parse is a diagnostic and goes to stderr.
+	/// </summary>
+	internal static int Run(string[] args)
+	{
+		// Parser.Default writes every help and version text to Console.Error, so the parser here
+		// writes nothing and WriteParseErrorText picks the stream.
+		using Parser parser = new(settings => settings.HelpWriter = null);
+		ParserResult<Arguments> result = parser.ParseArguments<Arguments>(args);
+		return result.MapResult(Execute, errors => WriteParseErrorText(result, errors));
+	}
+
+	private static int WriteParseErrorText(ParserResult<Arguments> result, IEnumerable<Error> errors)
+	{
+		ErrorType[] errorTypes = [.. errors.Select(e => e.Tag)];
+		int exitCode = ExitCodeForParseErrors(errorTypes);
+
+		string text = errorTypes.Contains(ErrorType.VersionRequestedError)
+			? HeadingInfo.Default
+			: HelpText.AutoBuild(result);
+
+		(exitCode == ExitSuccess ? Console.Out : Console.Error).WriteLine(text);
+		return exitCode;
+	}
 
 	/// <summary>Every file was processed successfully.</summary>
 	internal const int ExitSuccess = 0;
@@ -59,8 +84,6 @@ internal static class IconHelper
 		=> errorTypes.All(t => t is ErrorType.HelpRequestedError or ErrorType.VersionRequestedError)
 			? ExitSuccess
 			: ExitInvalidArguments;
-
-	private static void Run(Arguments args) => Environment.Exit(Execute(args));
 
 	/// <summary>
 	/// Validates the arguments, runs the batch and reports it, returning the exit code rather than

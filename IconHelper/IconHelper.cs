@@ -100,7 +100,7 @@ internal static class IconHelper
 			// icons/ above icons/ui/*.png, used to print "Done. 0 file(s) written." and exit 0, which
 			// a build script reads as success.
 			_ = args.TryResolveInput(out AbsoluteDirectoryPath? inputDirectory, out _);
-			Console.WriteLine(DescribeEmptyInput(inputDirectory!));
+			Console.Error.WriteLine(DescribeEmptyInput(inputDirectory!));
 			return ExitInvalidArguments;
 		}
 

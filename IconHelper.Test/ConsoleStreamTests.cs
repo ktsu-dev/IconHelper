@@ -73,6 +73,26 @@ public sealed class ConsoleStreamTests
 	}
 
 	[TestMethod]
+	public void AnInputWithNothingToProcessIsReportedOnStandardError()
+	{
+		using TempDirectory temp = new();
+		string input = temp.Combine("icons");
+		Directory.CreateDirectory(Path.Join(input, "ui"));
+		ImagePixels image = TestImages.Blank(64, 64);
+		TestImages.FillRect(image, 16, 16, 32, 32, new Rgba(255, 255, 255, 255));
+		TestImages.SavePng(image, Path.Join(input, "ui", "save.png"));
+
+		// The only image sits in a subfolder, which is not read, so the run exits 1. A script that
+		// discards stdout must still see why.
+		(int exitCode, string output, string error) = Capture(ArgumentsFor(input, temp.Combine("out")));
+
+		Assert.AreEqual(IconHelper.ExitInvalidArguments, exitCode);
+		Assert.Contains("no files to process", error);
+		Assert.Contains("Skipped subfolders: ui.", error);
+		Assert.AreEqual(string.Empty, output);
+	}
+
+	[TestMethod]
 	public void FileFailuresAreReportedOnStandardErrorAndProgressOnStandardOutput()
 	{
 		using TempDirectory temp = new();

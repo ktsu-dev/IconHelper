@@ -227,7 +227,9 @@ Two details are load bearing:
 - **The colour is painted flat everywhere, transparent pixels included.** Whatever RGB the decoder
   left behind, and equally a zeroed one, gives the resize in stage 5 a different colour to blend
   inward at the edges, which is what produces a dark or off-colour halo. A uniform colour field
-  cannot: every weighted average of a single colour is that colour.
+  cannot: every weighted average of a single colour is that colour. The field is kept in the saved
+  PNG too, so a consumer that samples the icon in straight alpha, as ImGui and many game engines do,
+  sees no dark fringe either.
 
 ### 4. Trim and square
 

@@ -101,8 +101,12 @@ those before changing the pixel maths. Four details in particular:
 - **Two pixel passes.** The first finds the brightest opaque pixel (`maxValue`). The
   second applies the coverage *and* accumulates the bounding box. They cannot be merged, because the
   normalization depends on `maxValue` being known up front.
-- **The all-black special case.** If `maxValue == 0` every opaque pixel is treated as full intensity.
-  Without this, solid black glyphs would resolve to zero coverage and come out fully transparent.
+- **The all-black special case.** If every fully opaque (alpha 255) pixel has tone 0, every visible
+  pixel is treated as full intensity. Without this, solid black glyphs would resolve to zero
+  coverage and come out fully transparent. Translucent pixels don't decide it, because a grey
+  resize edge or a stray alpha-1 pixel would switch it off (#132); with no fully opaque pixel the
+  test falls back to `maxValue == 0`. `maxValue` itself still covers every non-transparent pixel,
+  which the `midtone-grey-shape` gold master depends on.
 
 Sizing is deliberately downscale-only: `finalSize = Math.Min(trimmedSquareSize, args.Size)`. Padding
 is applied by shrinking the *content* (`finalSize - padding * 2`) and padding back out, so the output

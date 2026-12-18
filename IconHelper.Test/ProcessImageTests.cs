@@ -146,6 +146,50 @@ public class ProcessImageTests
 	}
 
 	[TestMethod]
+	public void KeepsABlackGlyphWhoseEdgeIsSemiTransparentGrey()
+	{
+		// Resizing black-on-transparent art without premultiplying leaves a grey, half-transparent
+		// edge. It is brighter than the black body, so counting it towards maxValue switched off the
+		// black branch and normalized the body to zero coverage: the icon came out as a hollow ring.
+		ImagePixels image = TestImages.Blank(64, 64);
+		TestImages.FillRect(image, 15, 15, 34, 34, new Rgba(128, 128, 128, 128));
+		TestImages.FillRect(image, 16, 16, 32, 32, OpaqueBlack);
+
+		image = IconHelper.ProcessImage(image, NamedColors.White, 128, 0);
+
+		Assert.AreEqual(34, image.Width, "The bounds should be the glyph and its edge, as for a black edge.");
+		Assert.AreEqual(34, image.Height);
+		Assert.AreEqual(255, image.At(17, 17).A, "The black body should keep full coverage.");
+		Assert.AreEqual(128, image.At(0, 0).A, "The edge should keep its source alpha as coverage.");
+	}
+
+	[TestMethod]
+	public void KeepsABlackGlyphBesideAnAlmostTransparentWhitePixel()
+	{
+		// One white pixel at alpha 1 is invisible, but counting it towards maxValue switched off the
+		// black branch and left that pixel as the only coverage: the output was cropped to 1x1.
+		ImagePixels image = TestImages.Blank(64, 64);
+		TestImages.FillRect(image, 16, 16, 32, 32, OpaqueBlack);
+		TestImages.FillRect(image, 0, 0, 1, 1, new Rgba(255, 255, 255, 1));
+
+		image = IconHelper.ProcessImage(image, NamedColors.White, 128, 0);
+
+		int fullyCovered = 0;
+		for (int y = 0; y < image.Height; y++)
+		{
+			for (int x = 0; x < image.Width; x++)
+			{
+				if (image.At(x, y).A == 255)
+				{
+					fullyCovered++;
+				}
+			}
+		}
+
+		Assert.AreEqual(32 * 32, fullyCovered, "Every pixel of the black body should keep full coverage.");
+	}
+
+	[TestMethod]
 	public void PaintsAllBlackArtworkInTheTargetColour()
 	{
 		// The isBlack branch: a solid black glyph carries its shape purely in the alpha channel,

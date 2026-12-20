@@ -172,12 +172,10 @@ internal static class IconHelper
 			.ToCollection();
 		foreach (string? file in files)
 		{
-			// The name, not the path. Directory.GetFiles hands back full paths, so testing the
-			// whole string let a directory anywhere above the input -- a user name, a date stamp,
-			// a project folder -- decide that every file below it was already generated. That
-			// failure is silent and total: nothing is written and the run still exits 0.
+			// The name, not the path: Directory.GetFiles hands back full paths, and a directory
+			// anywhere above the input must not decide what is skipped.
 			string fileName = Path.GetFileName(file);
-			if (fileName.Contains(".new.png", StringComparison.Ordinal) || IsFileManagerMetadata(fileName))
+			if (IsFileManagerMetadata(fileName))
 			{
 				continue;
 			}

@@ -276,9 +276,6 @@ An image with no visible pixels has no bounding box to measure, so stages 4 and 
 fully transparent square is written instead, sized by the same downscale-only rule applied to the
 source canvas.
 
-Files whose names contain `.new.png` are skipped, so re-running the tool over a directory that
-already contains its own output will not reprocess those files.
-
 ## Command-Line Reference
 
 | Short | Long | Required | Default | Description |

@@ -216,10 +216,13 @@ is most of it after stage 1, passes through unchanged.
 
 Two details are load bearing:
 
-- **All-black artwork is special-cased.** If the brightest opaque pixel is still 0, the glyph is a
-  solid black silhouette carrying its shape entirely in the alpha channel. Those pixels are forced
-  to full intensity, because normalizing them would resolve to intensity 0, which now collapses the
-  alpha to 0 and the icon would come out fully transparent.
+- **All-black artwork is special-cased.** If every fully opaque pixel flattens to 0, the glyph is a
+  solid black silhouette carrying its shape entirely in the alpha channel. Every visible pixel is
+  then forced to full intensity, because normalizing would resolve the glyph to intensity 0, which
+  collapses the alpha to 0 and the icon would come out fully transparent. Only fully opaque pixels
+  decide this, so a grey half-transparent edge left by resizing, or one stray pixel at alpha 1,
+  cannot switch it off and leave a hollow ring or a 1x1 icon. An image with no fully opaque pixel
+  falls back to `maxValue`.
 - **True black is never lifted.** The offset applies to every lit pixel, but a pixel that flattened
   to pure black keeps intensity 0. Otherwise dim artwork on an opaque black background, such as any
   JPEG, would raise the whole background to `255 - maxValue` and come out as a translucent square

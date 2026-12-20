@@ -306,14 +306,19 @@ internal static class IconHelper
 		// The greyscale step is the black-and-white colour matrix, see Tone, which collapses
 		// every pixel to a single steep, near-binary tonal value. It is computed per pixel where
 		// it is needed rather than written back, since only the alpha survives into the output.
-		byte maxValue = FindBrightestOpaqueValue(image);
+		(byte maxValue, byte fullyOpaqueMax, bool anyFullyOpaque) = FindBrightestValues(image);
 
-		// Handle the all-black glyph case. A maxValue of 0 means every opaque pixel is pure
-		// black, a solid silhouette carrying its shape entirely in the alpha channel.
-		// The isBlack flag forces those pixels to full intensity in the pass below so the
-		// glyph takes full coverage. Without it the normalization would resolve to intensity
-		// 0, which now collapses the alpha to 0 and the icon would come out fully transparent.
-		bool isBlack = maxValue == 0;
+		// Handle the all-black glyph case: a solid silhouette carrying its shape entirely in the
+		// alpha channel. The isBlack flag forces its pixels to full intensity in the pass below so
+		// the glyph takes full coverage. Without it the normalization would resolve to intensity
+		// 0, which collapses the alpha to 0 and the icon would come out fully transparent.
+		//
+		// The decision is taken from the fully opaque pixels when there are any. Translucent pixels
+		// carry junk colour the way transparent ones do: resizing black-on-transparent art without
+		// premultiplying leaves a grey, half-transparent edge, and a stray pixel at alpha 1 is
+		// invisible. Letting either decide switched the branch off, so the glyph's own black body
+		// normalized to zero coverage and the icon came out hollow, or cropped to that one pixel.
+		bool isBlack = anyFullyOpaque ? fullyOpaqueMax == 0 : maxValue == 0;
 
 		PixelBounds bounds = FlattenToCoverageAndMeasureBounds(image, maxValue, isBlack, colorR, colorG, colorB);
 
@@ -354,24 +359,37 @@ internal static class IconHelper
 		=> (byte)Math.Clamp(((3 * (r + g + b)) - 509) / 2, 0, 255);
 
 	/// <summary>
-	/// Finds the highest tonal value among the *opaque* pixels. Transparent pixels are excluded
-	/// because their colour channels are meaningless. Many encoders leave arbitrary garbage in the
-	/// RGB of a fully transparent pixel, which would otherwise skew this maximum.
+	/// Finds the highest tonal value among the pixels that are not fully transparent, which the
+	/// normalization lifts to full intensity, and the highest among the fully opaque pixels, which
+	/// decides the all-black glyph case. Transparent pixels are excluded from both because their
+	/// colour channels are meaningless. Many encoders leave arbitrary garbage in the RGB of a fully
+	/// transparent pixel, which would otherwise skew the maximum.
 	/// </summary>
-	private static byte FindBrightestOpaqueValue(ImagePixels image)
+	private static (byte MaxValue, byte FullyOpaqueMax, bool AnyFullyOpaque) FindBrightestValues(ImagePixels image)
 	{
 		byte maxValue = 0;
+		byte fullyOpaqueMax = 0;
+		bool anyFullyOpaque = false;
 		ReadOnlySpan<byte> pixels = image.ReadOnlyPixels;
 
 		for (int i = 0; i < pixels.Length; i += 4)
 		{
-			if (pixels[i + 3] != 0)
+			byte alpha = pixels[i + 3];
+			if (alpha == 0)
 			{
-				maxValue = Math.Max(maxValue, Tone(pixels[i], pixels[i + 1], pixels[i + 2]));
+				continue;
+			}
+
+			byte tone = Tone(pixels[i], pixels[i + 1], pixels[i + 2]);
+			maxValue = Math.Max(maxValue, tone);
+			if (alpha == 255)
+			{
+				anyFullyOpaque = true;
+				fullyOpaqueMax = Math.Max(fullyOpaqueMax, tone);
 			}
 		}
 
-		return maxValue;
+		return (maxValue, fullyOpaqueMax, anyFullyOpaque);
 	}
 
 	/// <summary>
@@ -389,8 +407,8 @@ internal static class IconHelper
 
 		if (isBlack)
 		{
-			// Every opaque pixel is pure black, so there is no tonal range to normalize against and
-			// they all take full intensity. See the isBlack comment in ProcessImage.
+			// Every fully opaque pixel is pure black, so the glyph's shape is in its alpha and every
+			// visible pixel takes full intensity. See the isBlack comment in ProcessImage.
 			return 255;
 		}
 

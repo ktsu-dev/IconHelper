@@ -81,7 +81,7 @@ The program is a single-pass batch processor with no abstraction layers, which i
 ```
 Parse args → Validate → enumerate input dir → per file:
   ImageDecoder.Load → find max opaque tone → fold tone into alpha and
-  paint the colour flat → crop to coverage bounding box → pad to square → resize
+  paint the colour flat → crop to coverage bounding box → resize, longest side to the content size
   → repaint the colour flat → pad to final size → PngEncoder.Save
 ```
 
@@ -101,16 +101,18 @@ those before changing the pixel maths. Four details in particular:
 - **Two pixel passes.** The first finds the brightest opaque pixel (`maxValue`). The
   second applies the coverage *and* accumulates the bounding box. They cannot be merged, because the
   normalization depends on `maxValue` being known up front.
-- **The all-black special case.** If `maxValue == 0` every opaque pixel is treated as full intensity.
-  Without this, solid black glyphs would resolve to zero coverage and come out fully transparent.
+- **The all-black special case.** If every fully opaque (alpha 255) pixel has tone 0, every visible
+  pixel is treated as full intensity. Without this, solid black glyphs would resolve to zero
+  coverage and come out fully transparent. Translucent pixels don't decide it, because a grey
+  resize edge or a stray alpha-1 pixel would switch it off (#132); with no fully opaque pixel the
+  test falls back to `maxValue == 0`. `maxValue` itself still covers every non-transparent pixel,
+  which the `midtone-grey-shape` gold master depends on.
 
 Sizing is deliberately downscale-only: `finalSize = Math.Min(trimmedSquareSize, args.Size)`. Padding
 is applied by shrinking the *content* (`finalSize - padding * 2`) and padding back out, so the output
 canvas is always `finalSize` square regardless of padding. The padding is first clamped against
 `finalSize` by `EffectivePadding`, because `Validate` can only check it against `args.Size` and the
 two differ whenever the artwork downscales. See the fixed bugs below.
-
-Files containing `.new.png` in their name are skipped, so re-running over an output directory is safe.
 
 An image with no opaque pixels has no bounding box to measure, so `ProcessImage` short-circuits and
 emits a fully transparent square sized by the downscale-only rule against the source canvas.
@@ -222,6 +224,13 @@ Each is covered by regression tests. Do not reintroduce them.
   whose name sorts first wins (`save.bmp` over `save.png`) and the `Processing …` lines come out in the
   same order everywhere. Pinned by `ProcessDirectoryTests.InputsSharingABaseNameKeepTheOrdinallyFirstInput`.
 
+- **Wide or tall artwork was squared at source resolution.** `CropSquareAndResize` padded the crop to
+  a `max(width, height)` square before resizing, so memory grew with the square of the longest side:
+  a 20000×40 PNG peaked at 1.6 GB and a 60000×1 PNG threw `InvalidMemoryOperationException` (#133).
+  The crop is now resized first, by `ScaledContentSize`, and padded to the square only at its final
+  size. Pinned by `ProcessImageTests.ProcessesAVeryLongThinImageWithoutSquaringItAtSourceResolution`
+  and `ScalesTheArtworkByItsLongestSideBeforeSquaringIt`.
+
 - **A failed save destroyed the earlier output.** `SaveAsPng(path)` truncates the destination before
   encoding, so a save that failed part-way (a full disk, say) left a truncated or 0-byte PNG under
   the output name, replacing the good icon from an earlier run. `WriteReplacing` now encodes to a
@@ -244,8 +253,8 @@ regression.
   alpha multiplying through, unlit regions dropping out of the crop, colour flattening, padding and
   the blank image case
 - `ProcessDirectoryTests` - the I/O layer: output directory creation, `.png` extension rewriting,
-  `.new.png` skipping, per-file error recovery for both decode failures and locked files, the
-  written and failed counts, and the PNG encoder settings
+  per-file error recovery for both decode failures and locked files, the written and failed counts,
+  and the PNG encoder settings
 - `GoldMasterTests` - characterization tests
 
 ### Gold master

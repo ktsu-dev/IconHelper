@@ -174,12 +174,10 @@ internal static class IconHelper
 			.ToCollection();
 		foreach (string? file in files)
 		{
-			// The name, not the path. Directory.GetFiles hands back full paths, so testing the
-			// whole string let a directory anywhere above the input -- a user name, a date stamp,
-			// a project folder -- decide that every file below it was already generated. That
-			// failure is silent and total: nothing is written and the run still exits 0.
+			// The name, not the path: Directory.GetFiles hands back full paths, and a directory
+			// anywhere above the input must not decide what is skipped.
 			string fileName = Path.GetFileName(file);
-			if (fileName.Contains(".new.png", StringComparison.Ordinal) || IsFileManagerMetadata(fileName))
+			if (IsFileManagerMetadata(fileName))
 			{
 				continue;
 			}
@@ -310,14 +308,19 @@ internal static class IconHelper
 		// The greyscale step is the black-and-white colour matrix, see Tone, which collapses
 		// every pixel to a single steep, near-binary tonal value. It is computed per pixel where
 		// it is needed rather than written back, since only the alpha survives into the output.
-		byte maxValue = FindBrightestOpaqueValue(image);
+		(byte maxValue, byte fullyOpaqueMax, bool anyFullyOpaque) = FindBrightestValues(image);
 
-		// Handle the all-black glyph case. A maxValue of 0 means every opaque pixel is pure
-		// black, a solid silhouette carrying its shape entirely in the alpha channel.
-		// The isBlack flag forces those pixels to full intensity in the pass below so the
-		// glyph takes full coverage. Without it the normalization would resolve to intensity
-		// 0, which now collapses the alpha to 0 and the icon would come out fully transparent.
-		bool isBlack = maxValue == 0;
+		// Handle the all-black glyph case: a solid silhouette carrying its shape entirely in the
+		// alpha channel. The isBlack flag forces its pixels to full intensity in the pass below so
+		// the glyph takes full coverage. Without it the normalization would resolve to intensity
+		// 0, which collapses the alpha to 0 and the icon would come out fully transparent.
+		//
+		// The decision is taken from the fully opaque pixels when there are any. Translucent pixels
+		// carry junk colour the way transparent ones do: resizing black-on-transparent art without
+		// premultiplying leaves a grey, half-transparent edge, and a stray pixel at alpha 1 is
+		// invisible. Letting either decide switched the branch off, so the glyph's own black body
+		// normalized to zero coverage and the icon came out hollow, or cropped to that one pixel.
+		bool isBlack = anyFullyOpaque ? fullyOpaqueMax == 0 : maxValue == 0;
 
 		PixelBounds bounds = FlattenToCoverageAndMeasureBounds(image, maxValue, isBlack, colorR, colorG, colorB);
 
@@ -358,24 +361,37 @@ internal static class IconHelper
 		=> (byte)Math.Clamp(((3 * (r + g + b)) - 509) / 2, 0, 255);
 
 	/// <summary>
-	/// Finds the highest tonal value among the *opaque* pixels. Transparent pixels are excluded
-	/// because their colour channels are meaningless. Many encoders leave arbitrary garbage in the
-	/// RGB of a fully transparent pixel, which would otherwise skew this maximum.
+	/// Finds the highest tonal value among the pixels that are not fully transparent, which the
+	/// normalization lifts to full intensity, and the highest among the fully opaque pixels, which
+	/// decides the all-black glyph case. Transparent pixels are excluded from both because their
+	/// colour channels are meaningless. Many encoders leave arbitrary garbage in the RGB of a fully
+	/// transparent pixel, which would otherwise skew the maximum.
 	/// </summary>
-	private static byte FindBrightestOpaqueValue(ImagePixels image)
+	private static (byte MaxValue, byte FullyOpaqueMax, bool AnyFullyOpaque) FindBrightestValues(ImagePixels image)
 	{
 		byte maxValue = 0;
+		byte fullyOpaqueMax = 0;
+		bool anyFullyOpaque = false;
 		ReadOnlySpan<byte> pixels = image.ReadOnlyPixels;
 
 		for (int i = 0; i < pixels.Length; i += 4)
 		{
-			if (pixels[i + 3] != 0)
+			byte alpha = pixels[i + 3];
+			if (alpha == 0)
 			{
-				maxValue = Math.Max(maxValue, Tone(pixels[i], pixels[i + 1], pixels[i + 2]));
+				continue;
+			}
+
+			byte tone = Tone(pixels[i], pixels[i + 1], pixels[i + 2]);
+			maxValue = Math.Max(maxValue, tone);
+			if (alpha == 255)
+			{
+				anyFullyOpaque = true;
+				fullyOpaqueMax = Math.Max(fullyOpaqueMax, tone);
 			}
 		}
 
-		return maxValue;
+		return (maxValue, fullyOpaqueMax, anyFullyOpaque);
 	}
 
 	/// <summary>
@@ -393,8 +409,8 @@ internal static class IconHelper
 
 		if (isBlack)
 		{
-			// Every opaque pixel is pure black, so there is no tonal range to normalize against and
-			// they all take full intensity. See the isBlack comment in ProcessImage.
+			// Every fully opaque pixel is pure black, so the glyph's shape is in its alpha and every
+			// visible pixel takes full intensity. See the isBlack comment in ProcessImage.
 			return 255;
 		}
 
@@ -498,11 +514,15 @@ internal static class IconHelper
 		int finalSize = Math.Min(newSize, size);
 		int finalContentSize = finalSize - (EffectivePadding(finalSize, padding) * 2);
 
-		// Padding is the target colour at zero alpha, so the canvas stays one uniform colour field.
-		ImagePixels content = image
-			.Crop(bounds.Left, bounds.Top, bounds.Width, bounds.Height)
-			.Pad(newSize, newSize, colorR, colorG, colorB, 0)
-			.Resize(finalContentSize, finalContentSize);
+		// Scale the cropped artwork first, keeping its aspect ratio, and only square it off once it
+		// is at its final size. Squaring at source resolution allocated newSize² pixels, so a
+		// 20000×40 banner peaked at 1.6 GB and a 60000×1 divider threw (#133).
+		(int contentWidth, int contentHeight) = ScaledContentSize(bounds.Width, bounds.Height, finalContentSize);
+		ImagePixels content = image.Crop(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
+		if (contentWidth != bounds.Width || contentHeight != bounds.Height)
+		{
+			content = content.Resize(contentWidth, contentHeight);
+		}
 
 		// Resampling runs on premultiplied alpha, and unpremultiplying a faint edge pixel can round
 		// its colour a step away from the target. The shape is entirely in the alpha, so the colour
@@ -515,7 +535,27 @@ internal static class IconHelper
 			pixels[i + 2] = colorB;
 		}
 
+		// Padding is the target colour at zero alpha, so the canvas stays one uniform colour field.
 		return content.Pad(finalSize, finalSize, colorR, colorG, colorB, 0);
+	}
+
+	/// <summary>
+	/// The size the cropped artwork is scaled to: its longest side becomes
+	/// <paramref name="contentSize"/>, the other keeps the aspect ratio, and neither drops below one
+	/// pixel.
+	/// </summary>
+	/// <remarks>
+	/// This is what keeps memory proportional to the input and the output rather than to the square
+	/// of the artwork's longest side (#133). The intermediate image is never larger than the crop or
+	/// the final canvas.
+	/// </remarks>
+	internal static (int Width, int Height) ScaledContentSize(int width, int height, int contentSize)
+	{
+		int longest = Math.Max(width, height);
+		int Scale(int side) => side == longest
+			? contentSize
+			: (int)Math.Max(1, Math.Round((double)side * contentSize / longest, MidpointRounding.AwayFromZero));
+		return (Scale(width), Scale(height));
 	}
 
 	/// <summary>

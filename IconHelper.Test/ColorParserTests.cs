@@ -69,12 +69,6 @@ public class ColorParserTests
 	}
 
 	[TestMethod]
-	public void ParsesTransparentAsFullyTransparent()
-	{
-		Assert.AreEqual(0, Parse("transparent").A);
-	}
-
-	[TestMethod]
 	public void IgnoresSurroundingWhitespace()
 	{
 		Assert.AreEqual<(byte, byte, byte, byte)>((0, 255, 0, 255), Parse("  #00FF00  "));

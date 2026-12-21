@@ -170,7 +170,7 @@ help text and exited 0.
 
 `Run` is a one-line `Environment.Exit` wrapper around `Execute(Arguments)`, which returns the exit code so a
 whole run is testable. `Execute` also turns an `IOException` or `UnauthorizedAccessException` from
-`ProcessDirectory` into exit 1. Only the up-front `Directory.CreateDirectory`, the `EnsureWritable` probe
+`ProcessDirectory` into exit 1. Only the up-front `Directory.CreateDirectory`, the `PrepareOutputDirectory` probe
 and `Directory.GetFiles` can raise one, since each file's own failures are caught inside the batch, and
 a folder that cannot be created or listed used to end the run with a stack trace and exit 134. The probe
 writes and deletes a dot-named temp file, because `CreateDirectory` is a no-op on an existing folder:
@@ -212,10 +212,22 @@ Each is covered by regression tests. Do not reintroduce them.
   `<base name>.png`, so `save.png` and `save.bmp` wrote the same file: the later one won while the
   summary counted both, and `--output` equal to `--input` replaced the source icons with their masks
   and exited 0. `ProcessDirectory` now remembers the names it has written in a run and counts a
-  collision as a failed file, and `Validate` rejects an output directory that is the input directory
-  (`Arguments.PathComparison` decides case sensitivity per platform). Pinned by
-  `ProcessDirectoryTests.InputsSharingABaseNameDoNotOverwriteEachOther` and
+  collision as a failed file, and `Validate` rejects an output directory that is the input directory.
+  Pinned by `ProcessDirectoryTests.InputsSharingABaseNameDoNotOverwriteEachOther` and
   `ArgumentsTests.ValidateRejectsAnOutputThatIsTheInputDirectory`.
+
+- **Both checks guessed case sensitivity from the OS (#166).** Case sensitivity belongs to the file
+  system: WSL's `/mnt/c` and an exFAT USB drive are case insensitive under Linux, and APFS can be case
+  sensitive. On such a volume `-o icons` over `-i Icons` replaced the sources, and `Save.png` and
+  `save.PNG` overwrote each other while both counted as written. Both now ask the file system.
+  `Arguments.SharesFilesWith` creates a dot-named file in `--output` and looks for it in `--input`,
+  which also sees through symlinks and bind mounts; the text and link comparison under
+  `Arguments.PathComparison` is only the fallback for an output folder that does not exist yet or is
+  read-only. `PrepareOutputDirectory`'s write probe also reports whether the output folder finds the
+  probe under its upper-case name, and that picks the collision comparer. Tests stand in for a
+  case-insensitive volume through the `ProcessDirectory` overload that takes the probe. Pinned by
+  `ProcessDirectoryTests.InputsDifferingOnlyInCaseCollideOnACaseInsensitiveOutput` and
+  `ArgumentsTests.SharesFilesWith*`.
 
 - **Which colliding input was kept depended on the file system.** "First" meant `Directory.GetFiles`
   order, which is hash order on ext4 and alphabetical on NTFS, so one folder gave different icons on

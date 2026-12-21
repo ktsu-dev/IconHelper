@@ -25,6 +25,38 @@ public class ProcessImageTests
 	}
 
 	[TestMethod]
+	public void ProcessesAVeryLongThinImageWithoutSquaringItAtSourceResolution()
+	{
+		// Squaring this at source resolution needs a 60000×60000 RGBA buffer (14.4 GB), which threw
+		// InvalidMemoryOperationException before the artwork was scaled down first (#133).
+		ImagePixels image = TestImages.Blank(60000, 1);
+		TestImages.FillRect(image, 0, 0, 60000, 1, OpaqueWhite);
+
+		image = IconHelper.ProcessImage(image, NamedColors.White, 128, 0);
+
+		Assert.AreEqual(128, image.Width);
+		Assert.AreEqual(128, image.Height);
+		// Pad rounds the top margin down: (128 - 1) / 2 = 63.
+		Assert.AreEqual(OpaqueWhite, image.At(64, 63), "The line should be centred and fully covered.");
+		Assert.AreEqual(0, image.At(64, 0).A, "Everything off the line should stay transparent.");
+	}
+
+	[TestMethod]
+	[DataRow(20000, 40, 128, 128, 1)]
+	[DataRow(60000, 1, 128, 128, 1)]
+	[DataRow(1, 60000, 128, 1, 128)]
+	[DataRow(140, 24, 64, 64, 11)]
+	[DataRow(99, 101, 44, 43, 44)]
+	[DataRow(50, 50, 50, 50, 50)]
+	public void ScalesTheArtworkByItsLongestSideBeforeSquaringIt(int width, int height, int contentSize, int expectedWidth, int expectedHeight)
+	{
+		(int scaledWidth, int scaledHeight) = IconHelper.ScaledContentSize(width, height, contentSize);
+
+		Assert.AreEqual(expectedWidth, scaledWidth);
+		Assert.AreEqual(expectedHeight, scaledHeight);
+	}
+
+	[TestMethod]
 	public void ClampsOutputToTheRequestedMaximumSize()
 	{
 		ImagePixels image = TestImages.Blank(300, 300);

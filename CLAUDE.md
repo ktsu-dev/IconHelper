@@ -81,7 +81,7 @@ The program is a single-pass batch processor with no abstraction layers, which i
 ```
 Parse args → Validate → enumerate input dir → per file:
   ImageDecoder.Load → find max opaque tone → fold tone into alpha and
-  paint the colour flat → crop to coverage bounding box → pad to square → resize
+  paint the colour flat → crop to coverage bounding box → resize, longest side to the content size
   → repaint the colour flat → pad to final size → PngEncoder.Save
 ```
 
@@ -223,6 +223,13 @@ Each is covered by regression tests. Do not reintroduce them.
   `ProcessDirectory` now sorts the inputs with `StringComparer.Ordinal` before the loop, so the input
   whose name sorts first wins (`save.bmp` over `save.png`) and the `Processing …` lines come out in the
   same order everywhere. Pinned by `ProcessDirectoryTests.InputsSharingABaseNameKeepTheOrdinallyFirstInput`.
+
+- **Wide or tall artwork was squared at source resolution.** `CropSquareAndResize` padded the crop to
+  a `max(width, height)` square before resizing, so memory grew with the square of the longest side:
+  a 20000×40 PNG peaked at 1.6 GB and a 60000×1 PNG threw `InvalidMemoryOperationException` (#133).
+  The crop is now resized first, by `ScaledContentSize`, and padded to the square only at its final
+  size. Pinned by `ProcessImageTests.ProcessesAVeryLongThinImageWithoutSquaringItAtSourceResolution`
+  and `ScalesTheArtworkByItsLongestSideBeforeSquaringIt`.
 
 - **A failed save destroyed the earlier output.** `SaveAsPng(path)` truncates the destination before
   encoding, so a save that failed part-way (a full disk, say) left a truncated or 0-byte PNG under

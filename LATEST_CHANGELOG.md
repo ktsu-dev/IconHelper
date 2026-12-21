@@ -1,6 +1,6 @@
-## v1.6.6 (patch)
+## v1.6.7-pre.1 (prerelease)
 
-Changes since v1.6.5:
+Changes since v1.6.6:
 
-- Scale wide or tall artwork before squaring it [patch] (Claude)
+- Bump the ktsu group with 1 update (dependabot[bot])
 

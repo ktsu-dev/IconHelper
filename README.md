@@ -236,8 +236,9 @@ Two details are load bearing:
 
 The same pass accumulates the bounding box of the pixels that ended up with non-zero coverage, since
 it is already visiting every pixel. The image is cropped to that box, which discards whatever empty
-margin the source had, then padded with transparency on the shorter axis to make it square. Padding
-rather than stretching keeps the artwork's aspect ratio intact and centres it.
+margin the source had. It is squared off in stage 5, after it has been scaled down, by padding with
+transparency on the shorter axis. Padding rather than stretching keeps the artwork's aspect ratio
+intact and centres it.
 
 The bounds are measured against the merged alpha rather than the source alpha. An opaque but unlit
 region contributes nothing visible once brightness has become coverage, so including it would pad
@@ -252,9 +253,15 @@ The final side is `min(squareSize, --size)`. The minimum is what makes this **do
 enlarging a small icon would just interpolate detail that was never there, so a `--size` larger than
 the artwork leaves it alone.
 
-`--padding` insets the content without changing the canvas. The artwork is resized to
-`finalSize - padding * 2` and then padded back out to `finalSize`, so the output is always
+`--padding` insets the content without changing the canvas. The artwork is resized so that its
+longest side is `finalSize - padding * 2`, keeping its aspect ratio (the shorter side never drops
+below one pixel), and then padded back out to a `finalSize` square, so the output is always
 `finalSize` square whatever the padding.
+
+The artwork is scaled before it is squared, never the other way round. Squaring at source
+resolution allocated a canvas the size of the artwork's longest side squared, so a 3 KB 20000×40
+banner needed 1.6 GB and a 60000×1 divider failed outright. Memory now follows the input and the
+output, not the square of the longest side.
 
 Resizing is Lanczos-3 on premultiplied alpha, so shrinking averages every source pixel rather than
 point-sampling a few. Unpremultiplying a faint edge pixel can round its colour a step away from the

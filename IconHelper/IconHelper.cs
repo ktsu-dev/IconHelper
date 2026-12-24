@@ -136,13 +136,24 @@ internal static class IconHelper
 	/// A failure on one file is reported and skipped so that a single bad input cannot abort the
 	/// batch, so callers should check <see cref="BatchResult.Failed"/> rather than assuming success.
 	/// </summary>
+	internal static BatchResult ProcessDirectory(Arguments args, Color color) =>
+		ProcessDirectory(args, color, PrepareOutputDirectory);
+
+	/// <inheritdoc cref="ProcessDirectory(Arguments, Color)"/>
+	/// <param name="args">The validated command line arguments.</param>
+	/// <param name="color">The colour every icon is painted.</param>
+	/// <param name="prepareOutput">
+	/// Makes sure the output folder can take new files, and reports whether it treats names that
+	/// differ only in case as one file. Tests substitute it to stand in for a case-insensitive volume.
+	/// </param>
 	[SuppressMessage(
 		"Design",
 		"CA1031:Do not catch general exception types",
 		Justification = "This is a batch tool. Any failure on one file must be reported and skipped rather than abandoning the remaining files, and the failure is surfaced to the console and in the returned BatchResult.")]
-	internal static BatchResult ProcessDirectory(Arguments args, Color color)
+	internal static BatchResult ProcessDirectory(Arguments args, Color color, Func<AbsoluteDirectoryPath, bool> prepareOutput)
 	{
 		Ensure.NotNull(args);
+		Ensure.NotNull(prepareOutput);
 
 		// Validate resolves these too, so a failure here means the caller skipped validation.
 		if (!args.TryResolveInput(out AbsoluteDirectoryPath? inputDirectory, out string? inputError))
@@ -156,15 +167,17 @@ internal static class IconHelper
 		}
 
 		Directory.CreateDirectory(outputDirectory);
-		EnsureWritable(outputDirectory);
+		bool outputIgnoresCase = prepareOutput(outputDirectory);
 
 		int processed = 0;
 		int failed = 0;
 
 		// Output name to the input that produced it. Every output is <base name>.png, so inputs that
 		// share a base name (save.png, save.bmp) map to one file, and writing both would leave only
-		// the last while counting two.
-		Dictionary<string, string> written = new(StringComparer.FromComparison(Arguments.PathComparison));
+		// the last while counting two. On a case-insensitive output folder Save.png and save.PNG are
+		// one file too. That is the folder's behaviour, not the OS's, so it is probed rather than
+		// assumed: WSL's /mnt/c is case insensitive under Linux, and APFS can be case sensitive.
+		Dictionary<string, string> written = new(outputIgnoresCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
 		// Directory.GetFiles returns whatever order the file system keeps: alphabetical on NTFS, hash
 		// order on ext4. "First" decides which of two colliding inputs is kept, so sort by ordinal
@@ -226,11 +239,16 @@ internal static class IconHelper
 	/// then decoded and processed only to fail at the save, exiting 2 as if the inputs were bad. The
 	/// probe is dot-named, so even a copy left behind by a crash is skipped as metadata.
 	/// </summary>
-	private static void EnsureWritable(AbsoluteDirectoryPath outputDirectory)
+	/// <returns>
+	/// Whether the output folder treats names that differ only in case as one file, read from whether
+	/// the probe can also be found under its upper-case name.
+	/// </returns>
+	private static bool PrepareOutputDirectory(AbsoluteDirectoryPath outputDirectory)
 	{
-		FileName probeName = FileName.Create<FileName>($".iconhelper-write-probe-{Guid.NewGuid():N}");
-		AbsoluteFilePath probePath = outputDirectory / probeName;
+		string probeName = $".iconhelper-write-probe-{Guid.NewGuid():N}";
+		AbsoluteFilePath probePath = outputDirectory / FileName.Create<FileName>(probeName);
 		using FileStream probe = new(probePath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose);
+		return File.Exists(Path.Join(outputDirectory, probeName.ToUpperInvariant()));
 	}
 
 	/// <summary>

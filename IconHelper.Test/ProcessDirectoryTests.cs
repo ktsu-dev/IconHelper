@@ -136,6 +136,46 @@ public class ProcessDirectoryTests
 	}
 
 	[TestMethod]
+	public void InputsDifferingOnlyInCaseCollideOnACaseInsensitiveOutput()
+	{
+		// Save.png and save.PNG are one file on WSL's /mnt/c or an exFAT drive, even under Linux, so
+		// the second overwrote the first while both counted as written (#166). The collision check
+		// follows what the output folder reports, which the substituted probe stands in for here.
+		using TempDirectory temp = new();
+		temp.RequireCaseSensitive();
+		string input = temp.Combine("in");
+		string output = temp.Combine("out");
+		Directory.CreateDirectory(input);
+		WritePng(Path.Join(input, "Save.png"), 64);
+		WritePng(Path.Join(input, "save.PNG"), 64);
+
+		BatchResult result = IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White, _ => true);
+
+		Assert.AreEqual(1, result.Written, "A case-insensitive folder holds one file for both names.");
+		Assert.AreEqual(1, result.Failed, "The colliding input must be reported, not silently overwritten.");
+	}
+
+	[TestMethod]
+	public void InputsDifferingOnlyInCaseAreBothWrittenOnACaseSensitiveOutput()
+	{
+		// The reverse of the case above, through the real probe: on a case-sensitive folder, including
+		// a case-sensitive APFS volume, Save.png and save.png are two files and neither is a collision.
+		using TempDirectory temp = new();
+		temp.RequireCaseSensitive();
+		string input = temp.Combine("in");
+		string output = temp.Combine("out");
+		Directory.CreateDirectory(input);
+		WritePng(Path.Join(input, "Save.png"), 64);
+		WritePng(Path.Join(input, "save.PNG"), 64);
+
+		BatchResult result = IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White);
+
+		Assert.AreEqual(2, result.Written);
+		Assert.AreEqual(0, result.Failed);
+		Assert.HasCount(2, Directory.GetFiles(output));
+	}
+
+	[TestMethod]
 	public void InputsSharingABaseNameKeepTheOrdinallyFirstInput()
 	{
 		// Directory.GetFiles order is up to the file system (hash order on ext4, alphabetical on

@@ -12,7 +12,7 @@ using ktsu.Imaging;
 
 /// <summary>
 /// Characterization tests: each case runs a committed input fixture through the real
-/// <see cref="IconHelper.ProcessDirectory"/> path and compares the result pixel-for-pixel against a
+/// <see cref="IconHelper.ProcessDirectory(Arguments, ktsu.Semantics.Color.Color)"/> path and compares the result pixel-for-pixel against a
 /// committed expected image.
 /// <para>
 /// These lock in the *current* output of the tool. A deliberate change to the algorithm is expected

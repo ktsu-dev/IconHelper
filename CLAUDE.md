@@ -81,7 +81,7 @@ The program is a single-pass batch processor with no abstraction layers, which i
 ```
 Parse args → Validate → enumerate input dir → per file:
   ImageDecoder.Load → find max opaque tone → fold tone into alpha and
-  paint the colour flat → crop to coverage bounding box → pad to square → resize
+  paint the colour flat → crop to coverage bounding box → resize, longest side to the content size
   → repaint the colour flat → pad to final size → PngEncoder.Save
 ```
 
@@ -101,16 +101,18 @@ those before changing the pixel maths. Four details in particular:
 - **Two pixel passes.** The first finds the brightest opaque pixel (`maxValue`). The
   second applies the coverage *and* accumulates the bounding box. They cannot be merged, because the
   normalization depends on `maxValue` being known up front.
-- **The all-black special case.** If `maxValue == 0` every opaque pixel is treated as full intensity.
-  Without this, solid black glyphs would resolve to zero coverage and come out fully transparent.
+- **The all-black special case.** If every fully opaque (alpha 255) pixel has tone 0, every visible
+  pixel is treated as full intensity. Without this, solid black glyphs would resolve to zero
+  coverage and come out fully transparent. Translucent pixels don't decide it, because a grey
+  resize edge or a stray alpha-1 pixel would switch it off (#132); with no fully opaque pixel the
+  test falls back to `maxValue == 0`. `maxValue` itself still covers every non-transparent pixel,
+  which the `midtone-grey-shape` gold master depends on.
 
 Sizing is deliberately downscale-only: `finalSize = Math.Min(trimmedSquareSize, args.Size)`. Padding
 is applied by shrinking the *content* (`finalSize - padding * 2`) and padding back out, so the output
 canvas is always `finalSize` square regardless of padding. The padding is first clamped against
 `finalSize` by `EffectivePadding`, because `Validate` can only check it against `args.Size` and the
 two differ whenever the artwork downscales. See the fixed bugs below.
-
-Files containing `.new.png` in their name are skipped, so re-running over an output directory is safe.
 
 An image with no opaque pixels has no bounding box to measure, so `ProcessImage` short-circuits and
 emits a fully transparent square sized by the downscale-only rule against the source canvas.
@@ -170,7 +172,7 @@ help text and exited 0.
 
 `Run` is a one-line `Environment.Exit` wrapper around `Execute(Arguments)`, which returns the exit code so a
 whole run is testable. `Execute` also turns an `IOException` or `UnauthorizedAccessException` from
-`ProcessDirectory` into exit 1. Only the up-front `Directory.CreateDirectory`, the `EnsureWritable` probe
+`ProcessDirectory` into exit 1. Only the up-front `Directory.CreateDirectory`, the `PrepareOutputDirectory` probe
 and `Directory.GetFiles` can raise one, since each file's own failures are caught inside the batch, and
 a folder that cannot be created or listed used to end the run with a stack trace and exit 134. The probe
 writes and deletes a dot-named temp file, because `CreateDirectory` is a no-op on an existing folder:
@@ -212,10 +214,22 @@ Each is covered by regression tests. Do not reintroduce them.
   `<base name>.png`, so `save.png` and `save.bmp` wrote the same file: the later one won while the
   summary counted both, and `--output` equal to `--input` replaced the source icons with their masks
   and exited 0. `ProcessDirectory` now remembers the names it has written in a run and counts a
-  collision as a failed file, and `Validate` rejects an output directory that is the input directory
-  (`Arguments.PathComparison` decides case sensitivity per platform). Pinned by
-  `ProcessDirectoryTests.InputsSharingABaseNameDoNotOverwriteEachOther` and
+  collision as a failed file, and `Validate` rejects an output directory that is the input directory.
+  Pinned by `ProcessDirectoryTests.InputsSharingABaseNameDoNotOverwriteEachOther` and
   `ArgumentsTests.ValidateRejectsAnOutputThatIsTheInputDirectory`.
+
+- **Both checks guessed case sensitivity from the OS (#166).** Case sensitivity belongs to the file
+  system: WSL's `/mnt/c` and an exFAT USB drive are case insensitive under Linux, and APFS can be case
+  sensitive. On such a volume `-o icons` over `-i Icons` replaced the sources, and `Save.png` and
+  `save.PNG` overwrote each other while both counted as written. Both now ask the file system.
+  `Arguments.SharesFilesWith` creates a dot-named file in `--output` and looks for it in `--input`,
+  which also sees through symlinks and bind mounts; the text and link comparison under
+  `Arguments.PathComparison` is only the fallback for an output folder that does not exist yet or is
+  read-only. `PrepareOutputDirectory`'s write probe also reports whether the output folder finds the
+  probe under its upper-case name, and that picks the collision comparer. Tests stand in for a
+  case-insensitive volume through the `ProcessDirectory` overload that takes the probe. Pinned by
+  `ProcessDirectoryTests.InputsDifferingOnlyInCaseCollideOnACaseInsensitiveOutput` and
+  `ArgumentsTests.SharesFilesWith*`.
 
 - **Which colliding input was kept depended on the file system.** "First" meant `Directory.GetFiles`
   order, which is hash order on ext4 and alphabetical on NTFS, so one folder gave different icons on
@@ -223,6 +237,13 @@ Each is covered by regression tests. Do not reintroduce them.
   `ProcessDirectory` now sorts the inputs with `StringComparer.Ordinal` before the loop, so the input
   whose name sorts first wins (`save.bmp` over `save.png`) and the `Processing …` lines come out in the
   same order everywhere. Pinned by `ProcessDirectoryTests.InputsSharingABaseNameKeepTheOrdinallyFirstInput`.
+
+- **Wide or tall artwork was squared at source resolution.** `CropSquareAndResize` padded the crop to
+  a `max(width, height)` square before resizing, so memory grew with the square of the longest side:
+  a 20000×40 PNG peaked at 1.6 GB and a 60000×1 PNG threw `InvalidMemoryOperationException` (#133).
+  The crop is now resized first, by `ScaledContentSize`, and padded to the square only at its final
+  size. Pinned by `ProcessImageTests.ProcessesAVeryLongThinImageWithoutSquaringItAtSourceResolution`
+  and `ScalesTheArtworkByItsLongestSideBeforeSquaringIt`.
 
 - **A failed save destroyed the earlier output.** `SaveAsPng(path)` truncates the destination before
   encoding, so a save that failed part-way (a full disk, say) left a truncated or 0-byte PNG under
@@ -246,8 +267,8 @@ regression.
   alpha multiplying through, unlit regions dropping out of the crop, colour flattening, padding and
   the blank image case
 - `ProcessDirectoryTests` - the I/O layer: output directory creation, `.png` extension rewriting,
-  `.new.png` skipping, per-file error recovery for both decode failures and locked files, the
-  written and failed counts, and the PNG encoder settings
+  per-file error recovery for both decode failures and locked files, the written and failed counts,
+  and the PNG encoder settings
 - `GoldMasterTests` - characterization tests
 
 ### Gold master

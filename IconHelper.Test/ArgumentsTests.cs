@@ -365,6 +365,57 @@ public class ArgumentsTests
 		Assert.IsTrue(args.Validate(out Collection<string> errors), string.Join(", ", errors));
 	}
 
+	[TestMethod]
+	public void SharesFilesWithIsTrueForTheSameFolderSpelledDifferently()
+	{
+		using TempDirectory temp = new();
+		string folder = temp.Combine("icons");
+		Directory.CreateDirectory(folder);
+		string otherSpelling = Path.Join(temp.FullPath, ".", "icons", "..", "icons");
+
+		Assert.IsTrue(Arguments.SharesFilesWith(folder, otherSpelling));
+		Assert.IsEmpty(Directory.GetFiles(folder), "The probe file must not be left behind.");
+	}
+
+	[TestMethod]
+	public void SharesFilesWithIsFalseForDifferentFolders()
+	{
+		using TempDirectory temp = new();
+		string input = temp.Combine("in");
+		string output = temp.Combine("out");
+		Directory.CreateDirectory(input);
+		Directory.CreateDirectory(output);
+
+		Assert.IsFalse(Arguments.SharesFilesWith(input, output));
+		Assert.IsEmpty(Directory.GetFiles(output), "The probe file must not be left behind.");
+	}
+
+	[TestMethod]
+	public void SharesFilesWithCannotTellForAnOutputThatDoesNotExistYet()
+	{
+		using TempDirectory temp = new();
+		string input = temp.Combine("in");
+		Directory.CreateDirectory(input);
+
+		Assert.IsNull(Arguments.SharesFilesWith(input, temp.UncreatedSubdirectory("out")));
+	}
+
+	[TestMethod]
+	public void ValidateAcceptsFoldersDifferingOnlyInCaseOnACaseSensitiveVolume()
+	{
+		// Icons and icons are two folders on ext4 or a case-sensitive APFS volume. Guessing case
+		// sensitivity from the OS rejected this pair on macOS whatever the volume was (#166).
+		using TempDirectory temp = new();
+		temp.RequireCaseSensitive();
+		string input = temp.Combine("Icons");
+		string output = temp.Combine("icons");
+		Directory.CreateDirectory(input);
+		Directory.CreateDirectory(output);
+		Arguments args = new() { InputPath = input, OutputPath = output };
+
+		Assert.IsTrue(args.Validate(out Collection<string> errors), string.Join(", ", errors));
+	}
+
 	private static void CreateDirectoryLinkOrSkip(string link, string target)
 	{
 		try

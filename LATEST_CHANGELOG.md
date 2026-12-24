@@ -1,6 +1,8 @@
-## v1.6.7-pre.2 (prerelease)
+## v1.6.7 (patch)
 
-Changes since v1.6.7-pre.1:
+Changes since v1.6.6:
 
-- Bump Polyfill from 12.0.0 to 12.1.0 (dependabot[bot])
+- Ask the file system, not the OS, whether two paths are one [patch] (Claude)
+- Merge main into fix/161-keep-transparent-colour (Claude)
+- Keep the target colour in transparent pixels of saved PNGs (Claude)
 

@@ -22,12 +22,14 @@ internal static class IconHelper
 	/// tests assert against the same settings the tool actually ships.
 	/// </summary>
 	/// <remarks>
-	/// <see cref="PngEncoder"/> always writes eight-bit RGBA, so the only choice left is to zero the
-	/// colour of fully transparent pixels in the file.
+	/// <see cref="PngEncoder"/> always writes eight-bit RGBA, so the only choice left is what happens
+	/// to the colour of fully transparent pixels. It is kept: the pipeline paints them the target
+	/// colour on purpose, so that straight-alpha bilinear sampling never blends a dark fringe into the
+	/// edges. Clearing them to black on save undid that in the file (#161).
 	/// </remarks>
 	internal static PngEncoderOptions EncoderOptions { get; } = new()
 	{
-		ClearTransparentPixels = true,
+		ClearTransparentPixels = false,
 	};
 
 	private static void Main(string[] args)

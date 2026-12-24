@@ -10,6 +10,8 @@ using ktsu.Imaging;
 
 using ktsu.Semantics.Color;
 
+using Color = ktsu.Semantics.Color.Color;
+
 [TestClass]
 public class ProcessDirectoryTests
 {
@@ -43,6 +45,52 @@ public class ProcessDirectoryTests
 
 		Assert.IsTrue(Directory.Exists(output), "The output directory should be created automatically.");
 		Assert.AreEqual(1, result.Written);
+	}
+
+	[TestMethod]
+	public void EveryWrittenPixelCarriesTheTargetColourIncludingTransparentOnes()
+	{
+		// The pipeline paints the target colour into every pixel, transparent ones and the padding included, so
+		// straight-alpha bilinear sampling never blends a dark fringe into the edges. The encoder used to clear
+		// alpha-0 pixels to black on save, undoing that work in the file (#161).
+		using TempDirectory temp = new();
+		string input = temp.Combine("in");
+		string output = temp.Combine("out");
+		Directory.CreateDirectory(input);
+
+		ImagePixels source = TestImages.Blank(96, 64);
+		TestImages.FillRect(source, 20, 12, 40, 30, new Rgba(255, 255, 255, 255));
+		TestImages.FillRect(source, 60, 12, 8, 30, new Rgba(255, 255, 255, 128));
+		TestImages.SavePng(source, Path.Join(input, "icon.png"));
+
+		Arguments args = ArgumentsFor(input, output);
+		args.Color = "#3080FF";
+		args.Padding = 4;
+		Color colour = TestImages.ParseColor(args.Color);
+
+		BatchResult result = IconHelper.ProcessDirectory(args, colour);
+		Assert.AreEqual(1, result.Written);
+
+		ImagePixels written = ImageDecoder.Load(Path.Join(output, "icon.png"));
+		int transparent = 0;
+		for (int y = 0; y < written.Height; y++)
+		{
+			for (int x = 0; x < written.Width; x++)
+			{
+				Rgba pixel = written.At(x, y);
+				if (pixel.A == 0)
+				{
+					transparent++;
+				}
+
+				Assert.AreEqual(
+					(0x30, 0x80, 0xFF),
+					(pixel.R, pixel.G, pixel.B),
+					$"Pixel ({x},{y}) at alpha {pixel.A} should carry the target colour.");
+			}
+		}
+
+		Assert.IsGreaterThan(0, transparent, "Precondition: the output should have transparent padding to check.");
 	}
 
 	[TestMethod]

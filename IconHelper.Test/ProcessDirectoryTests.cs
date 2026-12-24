@@ -10,6 +10,8 @@ using ktsu.Imaging;
 
 using ktsu.Semantics.Color;
 
+using Color = ktsu.Semantics.Color.Color;
+
 [TestClass]
 public class ProcessDirectoryTests
 {
@@ -43,6 +45,52 @@ public class ProcessDirectoryTests
 
 		Assert.IsTrue(Directory.Exists(output), "The output directory should be created automatically.");
 		Assert.AreEqual(1, result.Written);
+	}
+
+	[TestMethod]
+	public void EveryWrittenPixelCarriesTheTargetColourIncludingTransparentOnes()
+	{
+		// The pipeline paints the target colour into every pixel, transparent ones and the padding included, so
+		// straight-alpha bilinear sampling never blends a dark fringe into the edges. The encoder used to clear
+		// alpha-0 pixels to black on save, undoing that work in the file (#161).
+		using TempDirectory temp = new();
+		string input = temp.Combine("in");
+		string output = temp.Combine("out");
+		Directory.CreateDirectory(input);
+
+		ImagePixels source = TestImages.Blank(96, 64);
+		TestImages.FillRect(source, 20, 12, 40, 30, new Rgba(255, 255, 255, 255));
+		TestImages.FillRect(source, 60, 12, 8, 30, new Rgba(255, 255, 255, 128));
+		TestImages.SavePng(source, Path.Join(input, "icon.png"));
+
+		Arguments args = ArgumentsFor(input, output);
+		args.Color = "#3080FF";
+		args.Padding = 4;
+		Color colour = TestImages.ParseColor(args.Color);
+
+		BatchResult result = IconHelper.ProcessDirectory(args, colour);
+		Assert.AreEqual(1, result.Written);
+
+		ImagePixels written = ImageDecoder.Load(Path.Join(output, "icon.png"));
+		int transparent = 0;
+		for (int y = 0; y < written.Height; y++)
+		{
+			for (int x = 0; x < written.Width; x++)
+			{
+				Rgba pixel = written.At(x, y);
+				if (pixel.A == 0)
+				{
+					transparent++;
+				}
+
+				Assert.AreEqual(
+					(0x30, 0x80, 0xFF),
+					(pixel.R, pixel.G, pixel.B),
+					$"Pixel ({x},{y}) at alpha {pixel.A} should carry the target colour.");
+			}
+		}
+
+		Assert.IsGreaterThan(0, transparent, "Precondition: the output should have transparent padding to check.");
 	}
 
 	[TestMethod]
@@ -88,6 +136,46 @@ public class ProcessDirectoryTests
 	}
 
 	[TestMethod]
+	public void InputsDifferingOnlyInCaseCollideOnACaseInsensitiveOutput()
+	{
+		// Save.png and save.PNG are one file on WSL's /mnt/c or an exFAT drive, even under Linux, so
+		// the second overwrote the first while both counted as written (#166). The collision check
+		// follows what the output folder reports, which the substituted probe stands in for here.
+		using TempDirectory temp = new();
+		temp.RequireCaseSensitive();
+		string input = temp.Combine("in");
+		string output = temp.Combine("out");
+		Directory.CreateDirectory(input);
+		WritePng(Path.Join(input, "Save.png"), 64);
+		WritePng(Path.Join(input, "save.PNG"), 64);
+
+		BatchResult result = IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White, _ => true);
+
+		Assert.AreEqual(1, result.Written, "A case-insensitive folder holds one file for both names.");
+		Assert.AreEqual(1, result.Failed, "The colliding input must be reported, not silently overwritten.");
+	}
+
+	[TestMethod]
+	public void InputsDifferingOnlyInCaseAreBothWrittenOnACaseSensitiveOutput()
+	{
+		// The reverse of the case above, through the real probe: on a case-sensitive folder, including
+		// a case-sensitive APFS volume, Save.png and save.png are two files and neither is a collision.
+		using TempDirectory temp = new();
+		temp.RequireCaseSensitive();
+		string input = temp.Combine("in");
+		string output = temp.Combine("out");
+		Directory.CreateDirectory(input);
+		WritePng(Path.Join(input, "Save.png"), 64);
+		WritePng(Path.Join(input, "save.PNG"), 64);
+
+		BatchResult result = IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White);
+
+		Assert.AreEqual(2, result.Written);
+		Assert.AreEqual(0, result.Failed);
+		Assert.HasCount(2, Directory.GetFiles(output));
+	}
+
+	[TestMethod]
 	public void InputsSharingABaseNameKeepTheOrdinallyFirstInput()
 	{
 		// Directory.GetFiles order is up to the file system (hash order on ext4, alphabetical on
@@ -122,59 +210,23 @@ public class ProcessDirectoryTests
 	}
 
 	[TestMethod]
-	public void SkipsFilesAlreadyMarkedAsGenerated()
+	public void ProcessesInputsWhoseNamesContainNewPng()
 	{
 		using TempDirectory temp = new();
+		// The tool never writes a ".new.png" name, so skipping one protected nothing and silently
+		// dropped real inputs: a folder of nothing else printed "0 file(s) written" and exited 0.
 		string input = temp.Combine("in");
 		string output = temp.Combine("out");
 		Directory.CreateDirectory(input);
 		WritePng(Path.Combine(input, "keep.png"), 64);
-		WritePng(Path.Combine(input, "already.new.png"), 64);
+		WritePng(Path.Combine(input, "play.new.png"), 64);
 
 		BatchResult result = IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White);
 
-		Assert.AreEqual(1, result.Written, "Files containing '.new.png' should be skipped.");
+		Assert.AreEqual(2, result.Written, "An input named '*.new.png' should be processed like any other.");
+		Assert.AreEqual(0, result.Failed);
 		Assert.IsTrue(File.Exists(Path.Combine(output, "keep.png")));
-		Assert.IsFalse(File.Exists(Path.Combine(output, "already.new.png")));
-	}
-
-	[TestMethod]
-	public void SkipsOnTheFileNameRatherThanTheContainingPath()
-	{
-		using TempDirectory temp = new();
-		// The marker is in the directory name, and in no file name. Directory.GetFiles hands back
-		// full paths, so testing the whole string made every file below such a directory look
-		// already generated -- nothing written, and exit 0 to say so.
-		string input = temp.Combine(Path.Combine("icons.new.png.dir", "in"));
-		string output = temp.Combine("out");
-		Directory.CreateDirectory(input);
-		WritePng(Path.Combine(input, "keep.png"), 64);
-		WritePng(Path.Combine(input, "also-keep.png"), 64);
-
-		BatchResult result = IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White);
-
-		Assert.AreEqual(2, result.Written, "'.new.png' in a parent directory should not skip anything.");
-		Assert.IsTrue(File.Exists(Path.Combine(output, "keep.png")));
-		Assert.IsTrue(File.Exists(Path.Combine(output, "also-keep.png")));
-	}
-
-	[TestMethod]
-	public void SkipsOnTheFileNameEvenBelowAMatchingPath()
-	{
-		using TempDirectory temp = new();
-		// Both at once, so a fix that stops looking at the path cannot also stop looking at the
-		// name: the marked file is still skipped, and the unmarked one beside it is still written.
-		string input = temp.Combine(Path.Combine("icons.new.png.dir", "in"));
-		string output = temp.Combine("out");
-		Directory.CreateDirectory(input);
-		WritePng(Path.Combine(input, "keep.png"), 64);
-		WritePng(Path.Combine(input, "already.new.png"), 64);
-
-		BatchResult result = IconHelper.ProcessDirectory(ArgumentsFor(input, output), NamedColors.White);
-
-		Assert.AreEqual(1, result.Written, "The marked file should be skipped and the other one written.");
-		Assert.IsTrue(File.Exists(Path.Combine(output, "keep.png")));
-		Assert.IsFalse(File.Exists(Path.Combine(output, "already.new.png")));
+		Assert.IsTrue(File.Exists(Path.Combine(output, "play.new.png")));
 	}
 
 	[TestMethod]

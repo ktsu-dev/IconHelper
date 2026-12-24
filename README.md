@@ -216,10 +216,13 @@ is most of it after stage 1, passes through unchanged.
 
 Two details are load bearing:
 
-- **All-black artwork is special-cased.** If the brightest opaque pixel is still 0, the glyph is a
-  solid black silhouette carrying its shape entirely in the alpha channel. Those pixels are forced
-  to full intensity, because normalizing them would resolve to intensity 0, which now collapses the
-  alpha to 0 and the icon would come out fully transparent.
+- **All-black artwork is special-cased.** If every fully opaque pixel flattens to 0, the glyph is a
+  solid black silhouette carrying its shape entirely in the alpha channel. Every visible pixel is
+  then forced to full intensity, because normalizing would resolve the glyph to intensity 0, which
+  collapses the alpha to 0 and the icon would come out fully transparent. Only fully opaque pixels
+  decide this, so a grey half-transparent edge left by resizing, or one stray pixel at alpha 1,
+  cannot switch it off and leave a hollow ring or a 1x1 icon. An image with no fully opaque pixel
+  falls back to `maxValue`.
 - **True black is never lifted.** The offset applies to every lit pixel, but a pixel that flattened
   to pure black keeps intensity 0. Otherwise dim artwork on an opaque black background, such as any
   JPEG, would raise the whole background to `255 - maxValue` and come out as a translucent square
@@ -227,14 +230,17 @@ Two details are load bearing:
 - **The colour is painted flat everywhere, transparent pixels included.** Whatever RGB the decoder
   left behind, and equally a zeroed one, gives the resize in stage 5 a different colour to blend
   inward at the edges, which is what produces a dark or off-colour halo. A uniform colour field
-  cannot: every weighted average of a single colour is that colour.
+  cannot: every weighted average of a single colour is that colour. The field is kept in the saved
+  PNG too, so a consumer that samples the icon in straight alpha, as ImGui and many game engines do,
+  sees no dark fringe either.
 
 ### 4. Trim and square
 
 The same pass accumulates the bounding box of the pixels that ended up with non-zero coverage, since
 it is already visiting every pixel. The image is cropped to that box, which discards whatever empty
-margin the source had, then padded with transparency on the shorter axis to make it square. Padding
-rather than stretching keeps the artwork's aspect ratio intact and centres it.
+margin the source had. It is squared off in stage 5, after it has been scaled down, by padding with
+transparency on the shorter axis. Padding rather than stretching keeps the artwork's aspect ratio
+intact and centres it.
 
 The bounds are measured against the merged alpha rather than the source alpha. An opaque but unlit
 region contributes nothing visible once brightness has become coverage, so including it would pad
@@ -249,9 +255,15 @@ The final side is `min(squareSize, --size)`. The minimum is what makes this **do
 enlarging a small icon would just interpolate detail that was never there, so a `--size` larger than
 the artwork leaves it alone.
 
-`--padding` insets the content without changing the canvas. The artwork is resized to
-`finalSize - padding * 2` and then padded back out to `finalSize`, so the output is always
+`--padding` insets the content without changing the canvas. The artwork is resized so that its
+longest side is `finalSize - padding * 2`, keeping its aspect ratio (the shorter side never drops
+below one pixel), and then padded back out to a `finalSize` square, so the output is always
 `finalSize` square whatever the padding.
+
+The artwork is scaled before it is squared, never the other way round. Squaring at source
+resolution allocated a canvas the size of the artwork's longest side squared, so a 3 KB 20000×40
+banner needed 1.6 GB and a 60000×1 divider failed outright. Memory now follows the input and the
+output, not the square of the longest side.
 
 Resizing is Lanczos-3 on premultiplied alpha, so shrinking averages every source pixel rather than
 point-sampling a few. Unpremultiplying a faint edge pixel can round its colour a step away from the
@@ -275,9 +287,6 @@ fully transparent pixels so no invisible colour data is carried into the file.
 An image with no visible pixels has no bounding box to measure, so stages 4 and 5 are skipped and a
 fully transparent square is written instead, sized by the same downscale-only rule applied to the
 source canvas.
-
-Files whose names contain `.new.png` are skipped, so re-running the tool over a directory that
-already contains its own output will not reprocess those files.
 
 ## Command-Line Reference
 

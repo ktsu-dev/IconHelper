@@ -106,23 +106,53 @@ internal sealed class Arguments
 	}
 
 	/// <summary>
-	/// How file and directory names compare on this platform. Windows and macOS file systems are case
-	/// insensitive by default, so <c>Icons</c> and <c>icons</c> name the same directory there.
+	/// How file and directory names usually compare on this platform: Windows and macOS file systems
+	/// are case insensitive by default. This is only a guess, since case sensitivity belongs to the
+	/// file system rather than the OS (WSL's <c>/mnt/c</c>, an exFAT USB drive, a case-sensitive APFS
+	/// volume), so it is used only when the file system itself cannot be asked.
 	/// </summary>
 	internal static StringComparison PathComparison { get; } =
 		OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
 	/// <summary>
-	/// Whether the two paths name the same directory. Comparing the text alone misses a second
-	/// spelling of the same folder, such as a symlink or junction to it, so each path is also compared
-	/// with every link along it followed to its final target.
+	/// Whether the two paths name the same directory. Where it can, the file system decides: a file
+	/// created in <paramref name="output"/> is looked for in <paramref name="input"/>, which sees
+	/// through every second spelling of one folder at once, whether a symlink, a junction, a bind
+	/// mount or a case alias on a case-insensitive volume. When that cannot run, for example because
+	/// the output folder does not exist or is read-only, the paths are compared as text, with every
+	/// link along them followed to its final target.
 	/// </summary>
-	private static bool IsSameDirectory(AbsoluteDirectoryPath first, AbsoluteDirectoryPath second) =>
-		string.Equals(
-			Path.TrimEndingDirectorySeparator((string)first),
-			Path.TrimEndingDirectorySeparator((string)second),
-			PathComparison)
-		|| string.Equals(ResolveLinks(first), ResolveLinks(second), PathComparison);
+	private static bool IsSameDirectory(AbsoluteDirectoryPath input, AbsoluteDirectoryPath output) =>
+		SharesFilesWith(input, output) ?? (
+			string.Equals(
+				Path.TrimEndingDirectorySeparator((string)input),
+				Path.TrimEndingDirectorySeparator((string)output),
+				PathComparison)
+			|| string.Equals(ResolveLinks(input), ResolveLinks(output), PathComparison));
+
+	/// <summary>
+	/// Creates a dot-named file in <paramref name="output"/> and reports whether it appears under the
+	/// same name in <paramref name="input"/>. Returns <see langword="null"/> when the probe cannot be
+	/// made: the output folder does not exist yet or does not take a new file.
+	/// </summary>
+	internal static bool? SharesFilesWith(string input, string output)
+	{
+		if (!Directory.Exists(output))
+		{
+			return null;
+		}
+
+		string probeName = $".iconhelper-same-folder-probe-{Guid.NewGuid():N}";
+		try
+		{
+			using FileStream probe = new(Path.Join(output, probeName), FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 1, FileOptions.DeleteOnClose);
+			return File.Exists(Path.Join(input, probeName));
+		}
+		catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+		{
+			return null;
+		}
+	}
 
 	/// <summary>
 	/// The deepest the link chain is followed before giving up, matching Linux's limit on nested links.

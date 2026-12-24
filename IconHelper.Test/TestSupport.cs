@@ -25,6 +25,22 @@ internal sealed class TempDirectory : IDisposable
 
 	internal string Combine(string relativePath) => Path.Combine(FullPath, relativePath);
 
+	/// <summary>
+	/// Skips the test unless this directory's file system tells names that differ only in case apart,
+	/// for tests that need two such files side by side.
+	/// </summary>
+	internal void RequireCaseSensitive()
+	{
+		string probe = Combine("case-probe");
+		File.WriteAllText(probe, string.Empty);
+		bool insensitive = File.Exists(Combine("CASE-PROBE"));
+		File.Delete(probe);
+		if (insensitive)
+		{
+			Assert.Inconclusive("The temp directory is on a case-insensitive file system.");
+		}
+	}
+
 	/// <summary>Returns a path inside this directory without creating the directory itself.</summary>
 	internal string UncreatedSubdirectory(string name) => Path.Combine(FullPath, name);
 

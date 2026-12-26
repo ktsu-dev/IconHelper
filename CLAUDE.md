@@ -158,9 +158,11 @@ table upstream, is on NuGet.
 
 `Execute` checks one case before `ExitCodeFor`. A batch that wrote nothing and failed nothing found
 nothing to process, because only the top level of the input folder is read. It prints
-`DescribeEmptyInput`'s warning, which names the skipped subfolders, and returns 1. Before this, an
-`--input` one level too high printed "Done. 0 file(s) written." and exited 0. Pinned by
-`ProcessDirectoryTests.AnInputWhoseImagesAllSitInSubfoldersExitsNonZeroAndNamesThem`.
+`DescribeEmptyInput`'s warning to stderr, like every other reason for a 1, naming the skipped
+subfolders, and returns 1. Before this, an `--input` one level too high printed "Done. 0 file(s)
+written." and exited 0. Pinned by
+`ProcessDirectoryTests.AnInputWhoseImagesAllSitInSubfoldersExitsNonZeroAndNamesThem`, and the stream
+by `ConsoleStreamTests.AnInputWithNothingToProcessIsReportedOnStandardError` (#190).
 
 - `ExitCodeForParseErrors(IEnumerable<ErrorType>)` maps CommandLineParser failures. `--help` and
   `--version` arrive here as errors but must still exit 0, which is the case that helper exists for

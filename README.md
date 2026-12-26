@@ -313,6 +313,9 @@ Diagnostics, meaning the reason for a code `1` and each file that failed under a
 stderr. The `Processing …` progress lines and the closing `Done.` summary are written to stdout, so
 discarding stdout silences the progress without hiding why a run failed.
 
+The text `--help` and `--version` print is written to stdout, so `$(iconhelper --version)` captures the
+version. When the arguments fail to parse, the errors and the help that follows them go to stderr.
+
 ## Notes and Limitations
 
 - Output is always PNG, and the extension is rewritten to match, so `logo.jpg` becomes `logo.png`. If

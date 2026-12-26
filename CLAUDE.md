@@ -76,7 +76,7 @@ The solution uses:
 ## Architecture
 
 The program is a single-pass batch processor with no abstraction layers, which is appropriate for its size.
-`Main` hands parsing to `CommandLineParser`, and `Run` does the work:
+`Run` hands parsing to `CommandLineParser`, and `Execute` does the work:
 
 ```
 Parse args → Validate → enumerate input dir → per file:
@@ -165,11 +165,15 @@ nothing to process, because only the top level of the input folder is read. It p
 - `ExitCodeForParseErrors(IEnumerable<ErrorType>)` maps CommandLineParser failures. `--help` and
   `--version` arrive here as errors but must still exit 0, which is the case that helper exists for
 
-`Main` wires the second one through `WithNotParsed`. Without it a missing required option printed the
-help text and exited 0.
+`Run(string[])` uses the second one for parse failures. Without it a missing required option printed the
+help text and exited 0. `Run` builds its own parser with `HelpWriter = null` rather than using
+`Parser.Default`, whose writer is stderr, and writes the help or version text itself: to stdout when
+every error is `HelpRequestedError` or `VersionRequestedError`, otherwise to stderr (#191). Pinned by
+`ConsoleStreamTests.HelpIsWrittenToStandardOutput`, `VersionIsWrittenToStandardOutput` and
+`AParseErrorAndItsHelpAreWrittenToStandardError`.
 
-`Run` is a one-line `Environment.Exit` wrapper around `Execute(Arguments)`, which returns the exit code so a
-whole run is testable. `Execute` also turns an `IOException` or `UnauthorizedAccessException` from
+`Main` is a one-line `Environment.Exit` wrapper around `Run(string[])`, which parses and then calls
+`Execute(Arguments)`. Both return the exit code so a whole run is testable. `Execute` also turns an `IOException` or `UnauthorizedAccessException` from
 `ProcessDirectory` into exit 1. Only the up-front `Directory.CreateDirectory`, the `PrepareOutputDirectory` probe
 and `Directory.GetFiles` can raise one, since each file's own failures are caught inside the batch, and
 a folder that cannot be created or listed used to end the run with a stack trace and exit 134. The probe

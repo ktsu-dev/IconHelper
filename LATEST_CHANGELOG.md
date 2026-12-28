@@ -1,9 +1,8 @@
-## v1.6.8 (patch)
+## v1.6.9-pre.1 (prerelease)
 
-Changes since v1.6.7:
+Changes since v1.6.8:
 
-- Merge remote-tracking branch 'origin/main' into fix/190-empty-input-on-stderr (Claude)
-- Merge remote-tracking branch 'origin/main' into fix/191-help-version-on-stdout (Claude)
-- Write --help and --version to stdout [patch] (Claude)
-- Write the nothing-to-process warning to stderr [patch] (Claude)
+- Bump Polyfill from 12.1.0 to 12.2.0 (dependabot[bot])
+- Bump the ktsu group with 3 updates (dependabot[bot])
+- Pin ktsu SDKs to one version (github-actions[bot])
 
